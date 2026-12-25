@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { Coordinates, EmergencyCondition, MountainInfo } from '../types/hiking';
 import {
+  buildCompactSmsCoordinates,
   buildSosMessage,
   evaluateTrailPosition,
   formatCoordinateDMS,
@@ -73,12 +74,26 @@ export const SosModal: React.FC<SosModalProps> = ({
   const [morseLit, setMorseLit] = useState(false);
   const [sirenEnabled, setSirenEnabled] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [copiedSms, setCopiedSms] = useState(false);
 
   const audioCtxRef = useRef<AudioContext | null>(null);
 
   const nearestInfo = useMemo(
     () => evaluateTrailPosition(currentCoords, mountain.posts),
     [currentCoords, mountain.posts]
+  );
+
+  const compactSmsText = useMemo(
+    () =>
+      buildCompactSmsCoordinates({
+        mountainName: mountain.name,
+        routeName: mountain.activeBasecamp?.shortName || mountain.mainRoute,
+        nearestPostName: nearestInfo.nearestPost.name,
+        coordinates: currentCoords,
+        elevationM: currentElevationM,
+        condition,
+      }),
+    [mountain.name, mountain.activeBasecamp?.shortName, mountain.mainRoute, nearestInfo.nearestPost.name, currentCoords, currentElevationM, condition]
   );
 
   const sosMessage = useMemo(
@@ -164,12 +179,11 @@ export const SosModal: React.FC<SosModalProps> = ({
 
   if (!isOpen) return null;
 
-  const handleCopy = async () => {
+  const copyToClipboard = async (text: string, onSuccess: () => void) => {
     try {
       if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(sosMessage);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2500);
+        await navigator.clipboard.writeText(text);
+        onSuccess();
         return;
       }
     } catch {
@@ -177,23 +191,32 @@ export const SosModal: React.FC<SosModalProps> = ({
     }
     try {
       const textarea = document.createElement('textarea');
-      textarea.value = sosMessage;
+      textarea.value = text;
       textarea.style.position = 'fixed';
       textarea.style.opacity = '0';
       document.body.appendChild(textarea);
       textarea.select();
       const ok = document.execCommand('copy');
       document.body.removeChild(textarea);
-      if (ok) {
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2500);
-      }
+      if (ok) onSuccess();
     } catch {
-      setCopied(false);
+      // Ignore clipboard failures
     }
   };
 
-  const smsHref = `sms:115?body=${encodeURIComponent(sosMessage)}`;
+  const handleCopy = () =>
+    void copyToClipboard(sosMessage, () => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2500);
+    });
+
+  const handleCopyCompactSms = () =>
+    void copyToClipboard(compactSmsText, () => {
+      setCopiedSms(true);
+      setTimeout(() => setCopiedSms(false), 2500);
+    });
+
+  const smsHref = `sms:115?body=${encodeURIComponent(compactSmsText)}`;
 
   return (
     <div
@@ -317,6 +340,44 @@ export const SosModal: React.FC<SosModalProps> = ({
             </div>
           ) : (
             <div className="space-y-4">
+              {/* Super-light 1-click SMS copy for 2G cellular when internet is dead */}
+              <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-amber-800 dark:text-amber-300">
+                    Format Teks SMS Ringan (Sinyal 2G / Tanpa Internet)
+                  </span>
+                  <span className="text-[10px] font-mono text-amber-700 dark:text-amber-400">
+                    {compactSmsText.length} karakter
+                  </span>
+                </div>
+                <p
+                  data-testid="sos-compact-sms-preview"
+                  className="text-[11px] font-mono text-slate-800 dark:text-slate-100 bg-white/80 dark:bg-[#0B0F14] px-2.5 py-2 rounded-lg border border-amber-500/25 break-words"
+                >
+                  {compactSmsText}
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    data-testid="sos-copy-sms-btn"
+                    onClick={handleCopyCompactSms}
+                    className="min-h-[42px] px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    {copiedSms ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                    {copiedSms
+                      ? 'Koordinat SMS Disalin!'
+                      : 'Salin Koordinat Terakhir (Format Teks SMS)'}
+                  </button>
+                  <a
+                    href={smsHref}
+                    className="min-h-[42px] px-3.5 py-2 rounded-xl border border-amber-500/50 bg-amber-500/15 hover:bg-amber-500/25 text-amber-900 dark:text-amber-200 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors"
+                  >
+                    <MessageSquare className="w-4 h-4" />
+                    Buka Aplikasi SMS (115)
+                  </a>
+                </div>
+              </div>
+
               {/* Coordinate Lock Box */}
               <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B0F14] p-4 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs font-mono tabular-nums">
                 <div>

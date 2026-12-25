@@ -1,6 +1,10 @@
 import React, { useMemo } from 'react';
 import {
   AlertTriangle,
+  ArrowDownRight,
+  ArrowUpRight,
+  Bell,
+  BellOff,
   CheckCircle2,
   Download,
   FileDown,
@@ -13,12 +17,17 @@ import {
   Save,
   Trash2,
   WifiOff,
+  X,
 } from 'lucide-react';
 import {
+  ClimbDirection,
   Coordinates,
+  GeoJsonFeatureCollection,
   HikingPost,
+  MapEngineType,
   MountainInfo,
   OfflinePackRecord,
+  ResolvedTrailRoute,
   SavedTrackSession,
   TrackPoint,
 } from '../types/hiking';
@@ -28,6 +37,7 @@ import {
   formatStopwatch,
   generateGpxXml,
 } from '../utils/hikingMath';
+import { OffTrackAlarmUiState } from './ActiveClimbPanel';
 import { ElevationProfile } from './ElevationProfile';
 import { GarminSyncCard } from './GarminSyncCard';
 import { LiveTrailMap } from './LiveTrailMap';
@@ -39,8 +49,8 @@ interface MapTrackingViewProps {
   onSelectBasecamp: (basecampId: string) => void;
   selectedPost: HikingPost | null;
   onSelectPost: (post: HikingPost | null) => void;
-  mapEngine: 'google-terrain' | 'google-satellite' | 'offline-topo';
-  onChangeMapEngine: (engine: 'google-terrain' | 'google-satellite' | 'offline-topo') => void;
+  mapEngine: MapEngineType;
+  onChangeMapEngine: (engine: MapEngineType) => void;
   isOfflineMode: boolean;
   onToggleOfflineMode: () => void;
   offlinePacks: Record<string, OfflinePackRecord>;
@@ -51,6 +61,12 @@ interface MapTrackingViewProps {
   isTracking: boolean;
   trackingSource: 'gps' | 'simulasi';
   onChangeTrackingSource: (src: 'gps' | 'simulasi') => void;
+  climbDirection: ClimbDirection;
+  onChangeClimbDirection: (dir: ClimbDirection) => void;
+  batterySaverMode: boolean;
+  offTrackAlarm: OffTrackAlarmUiState;
+  onToggleMuteOffTrackAlarm: () => void;
+  onTestOffTrackAlarm: () => void;
   onStartTracking: () => void;
   onPauseTracking: () => void;
   onResetTracking: () => void;
@@ -69,6 +85,11 @@ interface MapTrackingViewProps {
   onUpdateHeartRate: (bpm: number | null, deviceName: string | null) => void;
   onImportGpxSession: (session: SavedTrackSession, openOnMap: boolean) => void;
   onOpenHistoryTab: () => void;
+  trailRoute?: ResolvedTrailRoute | null;
+  customGpxRoute?: ResolvedTrailRoute | null;
+  onClearCustomGpx?: () => void;
+  storedGeoJson?: GeoJsonFeatureCollection | null;
+  trailLoading?: boolean;
 }
 
 export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
@@ -89,6 +110,12 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
   isTracking,
   trackingSource,
   onChangeTrackingSource,
+  climbDirection,
+  onChangeClimbDirection,
+  batterySaverMode,
+  offTrackAlarm,
+  onToggleMuteOffTrackAlarm,
+  onTestOffTrackAlarm,
   onStartTracking,
   onPauseTracking,
   onResetTracking,
@@ -107,11 +134,29 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
   onUpdateHeartRate,
   onImportGpxSession,
   onOpenHistoryTab,
+  trailRoute = null,
+  customGpxRoute = null,
+  onClearCustomGpx,
+  storedGeoJson = null,
+  trailLoading = false,
 }) => {
+  const realTrailCoords =
+    customGpxRoute && customGpxRoute.coordinates.length >= 2
+      ? customGpxRoute.coordinates
+      : trailRoute && trailRoute.coordinates.length >= 4
+      ? trailRoute.coordinates
+      : null;
+
   const trailPosition = useMemo(() => {
     const refCoord = hikerCoords ?? selectedMountain.posts[0].coordinates;
-    return evaluateTrailPosition(refCoord, selectedMountain.posts);
-  }, [hikerCoords, selectedMountain.posts]);
+    return evaluateTrailPosition(
+      refCoord,
+      selectedMountain.posts,
+      0.06,
+      realTrailCoords,
+      climbDirection
+    );
+  }, [hikerCoords, selectedMountain.posts, realTrailCoords, climbDirection]);
 
   const hikerHeadingDeg = useMemo(() => {
     if (recordedPoints.length >= 2) {
@@ -132,7 +177,7 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `nusapuncak-${session.mountainId}-${session.id.slice(-4)}.gpx`;
+    a.download = `mountblanc-${session.mountainId}-${session.id.slice(-4)}.gpx`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -160,35 +205,36 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
             >
               <button
                 type="button"
-                disabled={isOfflineMode}
-                onClick={() => onChangeMapEngine('google-terrain')}
-                className={`min-h-[38px] sm:min-h-[34px] px-2 sm:px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
-                  !isOfflineMode && mapEngine === 'google-terrain'
-                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400 disabled:opacity-40'
+                aria-pressed={!isOfflineMode && mapEngine === 'osm-terrain'}
+                onClick={() => onChangeMapEngine('osm-terrain')}
+                className={`min-h-[42px] sm:min-h-[36px] px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap touch-manipulation cursor-pointer ${
+                  !isOfflineMode && mapEngine === 'osm-terrain'
+                    ? 'bg-emerald-600 text-white shadow-sm'
+                    : 'text-slate-700 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-800/70'
                 }`}
               >
                 Medan
               </button>
               <button
                 type="button"
-                disabled={isOfflineMode}
-                onClick={() => onChangeMapEngine('google-satellite')}
-                className={`min-h-[38px] sm:min-h-[34px] px-2 sm:px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
-                  !isOfflineMode && mapEngine === 'google-satellite'
-                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400 disabled:opacity-40'
+                aria-pressed={!isOfflineMode && mapEngine === 'esri-satellite'}
+                onClick={() => onChangeMapEngine('esri-satellite')}
+                className={`min-h-[42px] sm:min-h-[36px] px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap touch-manipulation cursor-pointer ${
+                  !isOfflineMode && mapEngine === 'esri-satellite'
+                    ? 'bg-emerald-600 text-white shadow-sm'
+                    : 'text-slate-700 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-800/70'
                 }`}
               >
                 Satelit
               </button>
               <button
                 type="button"
+                aria-pressed={isOfflineMode || mapEngine === 'offline-topo'}
                 onClick={() => onChangeMapEngine('offline-topo')}
-                className={`min-h-[38px] sm:min-h-[34px] px-2 sm:px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
+                className={`min-h-[42px] sm:min-h-[36px] px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap touch-manipulation cursor-pointer ${
                   isOfflineMode || mapEngine === 'offline-topo'
                     ? 'bg-emerald-600 text-white shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    : 'text-slate-700 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-800/70'
                 }`}
               >
                 Topo Offline
@@ -200,7 +246,7 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
             <button
               type="button"
               onClick={onToggleOfflineMode}
-              className={`min-h-[42px] sm:min-h-[40px] px-3 py-2 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors ${
+              className={`min-h-[42px] sm:min-h-[40px] px-3 py-2 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${
                 isOfflineMode
                   ? 'border-amber-500/50 bg-amber-500/15 text-amber-700 dark:text-amber-300'
                   : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -213,7 +259,7 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
             <button
               type="button"
               onClick={() => onDownloadOfflinePack(selectedMountain)}
-              className="min-h-[42px] sm:min-h-[40px] px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors truncate"
+              className="min-h-[42px] sm:min-h-[40px] px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap truncate cursor-pointer"
             >
               {activePack ? (
                 <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
@@ -221,9 +267,16 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
                 <Download className="w-3.5 h-3.5 shrink-0" />
               )}
               <span className="truncate">
-                {activePack
-                  ? 'Tersimpan'
-                  : `Simpan (${selectedMountain.offlinePackSizeMb} MB)`}
+                {activePack ? (
+                  'Topo Tersimpan'
+                ) : (
+                  <>
+                    <span className="sm:hidden">Unduh ({selectedMountain.offlinePackSizeMb} MB)</span>
+                    <span className="hidden sm:inline">
+                      Simpan Offline ({selectedMountain.offlinePackSizeMb} MB)
+                    </span>
+                  </>
+                )}
               </span>
             </button>
           </div>
@@ -241,7 +294,7 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
                 key={bc.id}
                 type="button"
                 onClick={() => onSelectBasecamp(bc.id)}
-                className={`min-h-[36px] px-3 py-1.5 rounded-lg border text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                className={`min-h-[36px] px-3 py-1.5 rounded-lg border text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
                   active
                     ? 'border-emerald-500 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-semibold'
                     : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -258,6 +311,36 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left 8 Cols: Map Canvas & Elevation Strip */}
         <div className="lg:col-span-8 space-y-4">
+          {/* Active Uploaded GPX Overlay Banner */}
+          {customGpxRoute && (
+            <div
+              data-testid="active-gpx-banner"
+              className="rounded-xl border border-cyan-500/45 bg-cyan-500/10 px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs"
+            >
+              <div className="min-w-0">
+                <p className="font-semibold text-cyan-800 dark:text-cyan-200 truncate">
+                  Menampilkan Jalur GPX: {customGpxRoute.sourceLabel}
+                </p>
+                <p className="text-[11px] font-mono text-cyan-700 dark:text-cyan-300 tabular-nums">
+                  {customGpxRoute.distanceKm} km · {customGpxRoute.coordinates.length} titik GPS
+                  {customGpxRoute.waypoints && customGpxRoute.waypoints.length > 0
+                    ? ` · ${customGpxRoute.waypoints.length} waypoint`
+                    : ''}
+                </p>
+              </div>
+              {onClearCustomGpx && (
+                <button
+                  type="button"
+                  onClick={onClearCustomGpx}
+                  className="min-h-[34px] px-2.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  Jalur Resmi
+                </button>
+              )}
+            </div>
+          )}
+
           <LiveTrailMap
             mountain={selectedMountain}
             selectedPost={selectedPost}
@@ -270,38 +353,18 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
             isTracking={isTracking}
             trailPosition={trailPosition}
             hikerHeadingDeg={hikerHeadingDeg}
+            trailRoute={trailRoute}
+            customGpxRoute={customGpxRoute}
+            storedGeoJson={storedGeoJson}
+            trailLoading={trailLoading}
+            batterySaver={batterySaverMode}
           />
-
-          {/* Selected Post Quick Inspector */}
-          {selectedPost && (
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A22] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <p className="text-xs text-emerald-600 dark:text-emerald-400 font-semibold">
-                  Titik Pos Terpilih · {selectedMountain.mainRoute}
-                </p>
-                <p className="text-base font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
-                  {selectedPost.name}
-                </p>
-                <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
-                  {selectedPost.terrainNote}
-                </p>
-              </div>
-              <div className="text-left sm:text-right font-mono tabular-nums shrink-0">
-                <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  {selectedPost.elevationM.toLocaleString('id-ID')} mdpl · {selectedPost.cumulativeKm} km
-                </p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                  {selectedPost.coordinates.lat.toFixed(5)}, {selectedPost.coordinates.lng.toFixed(5)}
-                </p>
-              </div>
-            </div>
-          )}
 
           {/* Elevation Profile synchronized with live hiker progress */}
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A22] p-5">
             <div className="flex items-center justify-between gap-2 mb-2">
               <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                Profil Elevasi & Progres Jalur
+                Profil Elevasi &amp; Progres Jalur
               </h2>
               <span className="text-xs font-mono text-slate-500 dark:text-slate-400 tabular-nums">
                 {selectedMountain.posts[0].elevationM}m → {selectedMountain.elevationM}m
@@ -329,10 +392,46 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
               </div>
               {isTracking && (
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                  <span
+                    className={`w-2 h-2 rounded-full bg-emerald-500 ${
+                      batterySaverMode ? '' : 'animate-pulse'
+                    }`}
+                  />
                   Merekam
                 </span>
               )}
+            </div>
+
+            {/* Mode Naik / Mode Turun Toggle */}
+            <div
+              role="group"
+              aria-label="Mode Naik atau Mode Turun"
+              className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800"
+            >
+              <button
+                type="button"
+                onClick={() => onChangeClimbDirection('naik')}
+                className={`py-2 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                  climbDirection === 'naik'
+                    ? 'bg-emerald-600 text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                <ArrowUpRight className="w-3.5 h-3.5" />
+                Mode Naik
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeClimbDirection('turun')}
+                className={`py-2 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                  climbDirection === 'turun'
+                    ? 'bg-sky-500 text-slate-950 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                <ArrowDownRight className="w-3.5 h-3.5" />
+                Mode Turun
+              </button>
             </div>
 
             {/* Source toggle: Real Device GPS vs Trail Simulation */}
@@ -344,7 +443,7 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
               <button
                 type="button"
                 onClick={() => onChangeTrackingSource('simulasi')}
-                className={`py-2 px-2.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                className={`py-2 px-2.5 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
                   trackingSource === 'simulasi'
                     ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
                     : 'text-slate-600 dark:text-slate-400'
@@ -355,7 +454,7 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
               <button
                 type="button"
                 onClick={() => onChangeTrackingSource('gps')}
-                className={`py-2 px-2.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                className={`py-2 px-2.5 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
                   trackingSource === 'gps'
                     ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
                     : 'text-slate-600 dark:text-slate-400'
@@ -371,7 +470,7 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
                 <button
                   type="button"
                   onClick={onStartTracking}
-                  className="col-span-2 min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+                  className="col-span-2 min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <Play className="w-4 h-4" />
                   {elapsedSeconds > 0 ? 'Lanjutkan Tracking' : 'Mulai Live Tracking'}
@@ -380,7 +479,7 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
                 <button
                   type="button"
                   onClick={onPauseTracking}
-                  className="col-span-2 min-h-[44px] px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+                  className="col-span-2 min-h-[44px] px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <Pause className="w-4 h-4" />
                   Jeda Pelacakan
@@ -391,7 +490,7 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
                 type="button"
                 onClick={onSaveTrack}
                 disabled={recordedPoints.length < 2}
-                className="min-h-[40px] px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 inline-flex items-center justify-center gap-1.5 transition-colors"
+                className="min-h-[40px] px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 inline-flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <Save className="w-3.5 h-3.5" />
                 Simpan Jejak
@@ -400,7 +499,7 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
                 type="button"
                 onClick={onResetTracking}
                 disabled={elapsedSeconds === 0 && recordedPoints.length === 0}
-                className="min-h-[40px] px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 inline-flex items-center justify-center gap-1.5 transition-colors"
+                className="min-h-[40px] px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 inline-flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 Reset
@@ -413,20 +512,48 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
               </div>
             )}
 
-            {/* Offline Satellite GPS Readiness & Live On-Trail Guidance */}
+            {/* Offline Satellite GPS Readiness & Live On-Trail / Off-Track Alarm Guidance */}
             {hikerCoords ? (
               trailPosition.isOffTrack ? (
-                <div className="p-3 rounded-xl border border-red-500/50 bg-red-500/10 text-xs text-red-600 dark:text-red-300 flex items-start gap-2">
-                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <div>
-                    <p className="font-semibold">
-                      Keluar jalur {trailPosition.deviationMeters} m dari {selectedMountain.mainRoute}
-                    </p>
-                    <p className="mt-0.5">
-                      Kembali ke arah <strong>{trailPosition.compassToTrail}</strong> (
-                      <span className="font-mono">{trailPosition.bearingToTrailDeg}°</span>) mengikuti
-                      garis panduan di peta.
-                    </p>
+                <div className="p-3 rounded-xl border border-red-500/50 bg-red-500/10 text-xs text-red-600 dark:text-red-300 space-y-2">
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-semibold">
+                        Keluar jalur {trailPosition.deviationMeters} m dari {selectedMountain.mainRoute}
+                      </p>
+                      <p className="mt-0.5">
+                        Kembali ke arah <strong>{trailPosition.compassToTrail}</strong> (
+                        <span className="font-mono">{trailPosition.bearingToTrailDeg}°</span>).{' '}
+                        {offTrackAlarm.alarmActive
+                          ? 'Alarm getar & bip aktif!'
+                          : `Alarm getar & bip dalam ${offTrackAlarm.secondsUntilAlarm} dtk.`}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={onToggleMuteOffTrackAlarm}
+                      className="px-2.5 py-1 rounded-lg border border-red-500/40 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      {offTrackAlarm.isMuted ? (
+                        <>
+                          <Bell className="w-3 h-3" /> Aktifkan Alarm
+                        </>
+                      ) : (
+                        <>
+                          <BellOff className="w-3 h-3" /> Bisukan
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onTestOffTrackAlarm}
+                      className="px-2.5 py-1 rounded-lg bg-red-600/20 text-[11px] font-semibold cursor-pointer"
+                    >
+                      Tes Bip &amp; Getar
+                    </button>
                   </div>
                 </div>
               ) : (
@@ -453,9 +580,8 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
             ) : (
               (isOfflineMode || mapEngine === 'offline-topo') && (
                 <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0D131A] text-xs text-slate-600 dark:text-slate-300">
-                  Live GPS menggunakan satelit perangkat dan tetap aktif di{' '}
-                  <strong className="text-slate-900 dark:text-slate-100">Peta Topo Offline</strong>{' '}
-                  tanpa sinyal internet untuk menjaga Anda tetap di jalur.
+                  Peta Topo Offline merender kontur elevasi GeoJSON lokal &amp; satelit GPS tetap
+                  aktif tanpa internet. Alarm getar &amp; bip aktif otomatis jika keluar jalur &gt;60m selama 30 detik.
                 </div>
               )
             )}
@@ -498,7 +624,9 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
               </div>
               {trailPosition.nextPost && (
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-500 dark:text-slate-400">Pos Berikutnya</span>
+                  <span className="text-slate-500 dark:text-slate-400">
+                    {climbDirection === 'turun' ? 'Pos Berikutnya (Turun)' : 'Pos Berikutnya'}
+                  </span>
                   <span className="font-medium text-emerald-600 dark:text-emerald-400 text-right font-mono tabular-nums">
                     {trailPosition.nextPost.name} ({trailPosition.distanceToNextKm?.toFixed(2)} km)
                   </span>
@@ -522,18 +650,18 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
             hrDeviceName={hrDeviceName}
             onUpdateHeartRate={onUpdateHeartRate}
             onImportGpxSession={onImportGpxSession}
+            trailRoute={trailRoute}
           />
 
           {/* Offline Map Packs Manager */}
           <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A22] p-5 space-y-3">
             <div>
               <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                Manajer Paket Peta Offline
+                Manajer Paket Peta Offline (GeoJSON)
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
-                Menyimpan peta kontur topografi, koordinat seluruh pos &amp; basecamp, profil
-                elevasi, cache cuaca terakhir, dan kontak SAR ke perangkat agar tetap aktif saat
-                tanpa sinyal di gunung.
+                Menyimpan data vektor kontur elevasi GeoJSON lokal, jalur asli OSM, seluruh pos
+                &amp; basecamp, cuaca terakhir, dan kontak SAR ke perangkat untuk mode pesawat.
               </p>
             </div>
 
@@ -548,14 +676,14 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
                     <button
                       type="button"
                       onClick={() => onSelectMountain(m)}
-                      className="text-left min-w-0 flex-1 group py-1"
+                      className="text-left min-w-0 flex-1 group py-1 cursor-pointer"
                     >
                       <p className="font-semibold text-slate-900 dark:text-slate-100 group-hover:text-emerald-500 truncate">
                         {m.name}
                       </p>
                       <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
                         {m.basecamps.length} basecamp · {m.offlinePackSizeMb} MB
-                        {pack ? ' · Tersimpan' : ''}
+                        {pack ? ' · GeoJSON Tersimpan' : ''}
                       </p>
                     </button>
 
@@ -564,7 +692,7 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
                         type="button"
                         onClick={() => onDeleteOfflinePack(m.id)}
                         aria-label={`Hapus paket offline ${m.name}`}
-                        className="min-h-[40px] min-w-[40px] rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-red-500 hover:border-red-500/40 flex items-center justify-center transition-colors shrink-0"
+                        className="min-h-[40px] min-w-[40px] rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-red-500 hover:border-red-500/40 flex items-center justify-center shrink-0 cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -573,7 +701,7 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
                         type="button"
                         onClick={() => onDownloadOfflinePack(m)}
                         aria-label={`Unduh paket offline ${m.name}`}
-                        className="min-h-[40px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 font-medium whitespace-nowrap transition-colors shrink-0"
+                        className="min-h-[40px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 font-medium whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         <Download className="w-3.5 h-3.5" />
                         Unduh
@@ -594,7 +722,7 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenHistoryTab}
-                className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 hover:underline whitespace-nowrap"
+                className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 hover:underline whitespace-nowrap cursor-pointer"
               >
                 Buka Logbook
               </button>
@@ -623,7 +751,7 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
                         type="button"
                         onClick={() => handleExportGpx(sess)}
                         aria-label={`Ekspor GPX ${sess.mountainName}`}
-                        className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 font-medium transition-colors"
+                        className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 font-medium cursor-pointer"
                       >
                         <FileDown className="w-3.5 h-3.5" />
                         GPX
@@ -632,7 +760,7 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
                         type="button"
                         onClick={() => onDeleteSavedSession(sess.id)}
                         aria-label={`Hapus jejak ${sess.mountainName}`}
-                        className="min-h-[36px] min-w-[36px] rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-red-500 flex items-center justify-center transition-colors"
+                        className="min-h-[36px] min-w-[36px] rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-red-500 flex items-center justify-center cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -658,7 +786,7 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
                 key={post.id}
                 type="button"
                 onClick={() => onSelectPost(post)}
-                className={`p-3 rounded-xl border text-left transition-colors min-h-[44px] ${
+                className={`p-3 rounded-xl border text-left min-h-[44px] cursor-pointer ${
                   active
                     ? 'border-emerald-500 bg-emerald-500/10'
                     : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50'

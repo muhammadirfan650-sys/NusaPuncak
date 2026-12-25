@@ -1,0 +1,1004 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, ChevronUp, LocateFixed, Maximize2, Minus, Plus, X } from 'lucide-react';
+import {
+  Coordinates,
+  HikingPost,
+  MountainInfo,
+  ResolvedTrailRoute,
+  TrackPoint,
+} from '../types/hiking';
+import { TrailPositionStatus } from '../utils/hikingMath';
+
+export interface SlippyTileMapProps {
+  mode: 'terrain' | 'satellite';
+  mountain: MountainInfo;
+  alignedPosts: HikingPost[];
+  trailVertices: Coordinates[];
+  isRealTrail: boolean;
+  selectedPost: HikingPost | null;
+  onSelectPost: (post: HikingPost | null) => void;
+  hikerCoords: Coordinates | null;
+  recordedPoints: TrackPoint[];
+  isTracking: boolean;
+  trailPosition: TrailPositionStatus;
+  hikerHeadingDeg: number | null;
+  trailRoute?: ResolvedTrailRoute | null;
+  customGpxRoute?: ResolvedTrailRoute | null;
+  trailLoading?: boolean;
+  batterySaver?: boolean;
+  compact?: boolean;
+}
+
+const TILE_SIZE = 256;
+const MIN_ZOOM = 9.5;
+
+function clampLat(lat: number): number {
+  return Math.max(-85.05112878, Math.min(85.05112878, lat));
+}
+
+function latLngToWorld(lat: number, lng: number, zoom: number): { x: number; y: number } {
+  const scale = TILE_SIZE * Math.pow(2, zoom);
+  const x = ((lng + 180) / 360) * scale;
+  const sinLat = Math.sin((clampLat(lat) * Math.PI) / 180);
+  const y = (0.5 - Math.log((1 + sinLat) / (1 - sinLat)) / (4 * Math.PI)) * scale;
+  return { x, y };
+}
+
+function worldToLatLng(wx: number, wy: number, zoom: number): Coordinates {
+  const scale = TILE_SIZE * Math.pow(2, zoom);
+  const lng = (wx / scale) * 360 - 180;
+  const n = Math.PI - (2 * Math.PI * wy) / scale;
+  const lat = (180 / Math.PI) * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
+  return { lat: clampLat(lat), lng };
+}
+
+function computeFitView(
+  points: Coordinates[],
+  width: number,
+  height: number,
+  maxZoom: number,
+  fallbackCenter: Coordinates
+): { center: Coordinates; zoom: number } {
+  if (points.length < 2 || width < 80 || height < 80) {
+    return { center: fallbackCenter, zoom: 13.2 };
+  }
+
+  let minLat = Infinity;
+  let maxLat = -Infinity;
+  let minLng = Infinity;
+  let maxLng = -Infinity;
+
+  for (const pt of points) {
+    if (pt.lat < minLat) minLat = pt.lat;
+    if (pt.lat > maxLat) maxLat = pt.lat;
+    if (pt.lng < minLng) minLng = pt.lng;
+    if (pt.lng > maxLng) maxLng = pt.lng;
+  }
+
+  const center: Coordinates = {
+    lat: (minLat + maxLat) / 2,
+    lng: (minLng + maxLng) / 2,
+  };
+
+  const nw = latLngToWorld(maxLat, minLng, 0);
+  const se = latLngToWorld(minLat, maxLng, 0);
+  const spanX = Math.max(1e-6, Math.abs(se.x - nw.x));
+  const spanY = Math.max(1e-6, Math.abs(se.y - nw.y));
+
+  const padX = Math.min(82, width * 0.16);
+  const padY = Math.min(84, height * 0.18);
+  const availW = Math.max(80, width - padX * 2);
+  const availH = Math.max(80, height - padY * 2);
+
+  const zoomX = Math.log2(availW / spanX);
+  const zoomY = Math.log2(availH / spanY);
+  const fitZoom = Math.min(maxZoom - 1, Math.max(MIN_ZOOM, Math.min(zoomX, zoomY)));
+
+  return { center, zoom: Number(fitZoom.toFixed(2)) };
+}
+
+function getTileUrl(
+  mode: 'terrain' | 'satellite',
+  z: number,
+  x: number,
+  y: number,
+  useFallback: boolean
+): string {
+  if (mode === 'satellite') {
+    return `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`;
+  }
+  if (useFallback || z > 17) {
+    return `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
+  }
+  return `https://tile.opentopomap.org/${z}/${x}/${y}.png`;
+}
+
+interface ClusteredMarkerItem {
+  kind: 'post' | 'cluster';
+  id: string;
+  x: number;
+  y: number;
+  post?: HikingPost;
+  postIdx?: number;
+  posts?: Array<{ post: HikingPost; idx: number }>;
+  centerCoord?: Coordinates;
+}
+
+export const SlippyTileMap: React.FC<SlippyTileMapProps> = ({
+  mode,
+  mountain,
+  alignedPosts,
+  trailVertices,
+  isRealTrail,
+  selectedPost,
+  onSelectPost,
+  hikerCoords,
+  recordedPoints,
+  isTracking,
+  trailPosition,
+  hikerHeadingDeg,
+  trailRoute = null,
+  customGpxRoute = null,
+  trailLoading = false,
+  batterySaver = false,
+  compact = false,
+}) => {
+  const maxZoom = mode === 'satellite' ? 19 : 18;
+  const maxNativeTileZoom = mode === 'satellite' ? 18 : 17;
+
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [size, setSize] = useState({ width: 640, height: compact ? 340 : 480 });
+  const [center, setCenter] = useState<Coordinates>(mountain.center);
+  const [zoom, setZoom] = useState<number>(13.2);
+  const [followGps, setFollowGps] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [fallbackTiles, setFallbackTiles] = useState<Record<string, boolean>>({});
+  const [sheetPostId, setSheetPostId] = useState<string | null>(null);
+  const [sheetExpanded, setSheetExpanded] = useState(false);
+
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const dragStartRef = useRef<{
+    pointerX: number;
+    pointerY: number;
+    worldX: number;
+    worldY: number;
+    zoom: number;
+  } | null>(null);
+  const pinchStartRef = useRef<{
+    dist: number;
+    zoom: number;
+    center: Coordinates;
+  } | null>(null);
+  const lastTapRef = useRef<number>(0);
+
+  const hasCustomGpx = Boolean(customGpxRoute && customGpxRoute.coordinates.length >= 2);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const updateSize = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setSize({ width: rect.width, height: rect.height });
+      }
+    };
+
+    updateSize();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(updateSize);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', updateSize);
+    return () => window.removeEventListener('resize', updateSize);
+  }, []);
+
+  useEffect(() => {
+    setFallbackTiles({});
+    setZoom((prev) => Math.min(prev, maxZoom));
+  }, [mode, maxZoom]);
+
+  useEffect(() => {
+    setSheetPostId(null);
+    setSheetExpanded(false);
+  }, [mountain.id, mountain.activeBasecamp?.id, customGpxRoute?.routeKey]);
+
+  // Sync bottom toast when external selectedPost changes
+  useEffect(() => {
+    if (selectedPost && alignedPosts.some((p) => p.id === selectedPost.id)) {
+      setSheetPostId(selectedPost.id);
+    }
+  }, [selectedPost?.id, alignedPosts]);
+
+  const fitTrail = useCallback(() => {
+    const pts = hasCustomGpx && customGpxRoute
+      ? customGpxRoute.coordinates
+      : [...trailVertices, ...alignedPosts.map((p) => p.coordinates)];
+    const fallback = hasCustomGpx && customGpxRoute?.coordinates[0]
+      ? customGpxRoute.coordinates[0]
+      : mountain.center;
+    const fitted = computeFitView(pts, size.width, size.height, maxZoom, fallback);
+    setCenter(fitted.center);
+    setZoom(fitted.zoom);
+  }, [
+    hasCustomGpx,
+    customGpxRoute,
+    trailVertices,
+    alignedPosts,
+    size.width,
+    size.height,
+    maxZoom,
+    mountain.center,
+  ]);
+
+  // Auto-fit when mountain, basecamp, resolved OSM trail, or uploaded GPX track changes
+  const lastFitKeyRef = useRef<string>('');
+  useEffect(() => {
+    if (size.width < 80) return;
+    const gpxSig = hasCustomGpx && customGpxRoute
+      ? `${customGpxRoute.routeKey}:${customGpxRoute.coordinates.length}:${customGpxRoute.fetchedAt}`
+      : 'official';
+    const key = `${mountain.id}:${mountain.activeBasecamp?.id ?? ''}:${trailVertices.length}:${gpxSig}:${Math.round(size.width / 80)}`;
+    if (lastFitKeyRef.current !== key) {
+      lastFitKeyRef.current = key;
+      fitTrail();
+    }
+  }, [
+    mountain.id,
+    mountain.activeBasecamp?.id,
+    trailVertices.length,
+    hasCustomGpx,
+    customGpxRoute?.routeKey,
+    customGpxRoute?.coordinates.length,
+    customGpxRoute?.fetchedAt,
+    size.width,
+    fitTrail,
+  ]);
+
+  useEffect(() => {
+    if (isTracking) setFollowGps(true);
+  }, [isTracking]);
+
+  useEffect(() => {
+    if (!followGps || !hikerCoords) return;
+    setCenter(hikerCoords);
+    setZoom((z) => Math.max(z, 15.5));
+  }, [followGps, hikerCoords?.lat, hikerCoords?.lng]);
+
+  const applyZoomDelta = useCallback(
+    (delta: number) => {
+      setZoom((prev) => Number(Math.max(MIN_ZOOM, Math.min(maxZoom, prev + delta)).toFixed(2)));
+    },
+    [maxZoom]
+  );
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest('button, [data-map-interactive="true"]')) return;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (activePointersRef.current.size === 2) {
+      const pts = Array.from(activePointersRef.current.values());
+      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      pinchStartRef.current = { dist: Math.max(12, dist), zoom, center };
+      dragStartRef.current = null;
+      setDragging(false);
+      setFollowGps(false);
+      return;
+    }
+
+    const now = Date.now();
+    if (now - lastTapRef.current < 280) {
+      applyZoomDelta(1.5);
+      lastTapRef.current = 0;
+      return;
+    }
+    lastTapRef.current = now;
+
+    const world = latLngToWorld(center.lat, center.lng, zoom);
+    dragStartRef.current = {
+      pointerX: e.clientX,
+      pointerY: e.clientY,
+      worldX: world.x,
+      worldY: world.y,
+      zoom,
+    };
+    setDragging(true);
+    setFollowGps(false);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (activePointersRef.current.has(e.pointerId)) {
+      activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+
+    if (activePointersRef.current.size === 2 && pinchStartRef.current) {
+      const pts = Array.from(activePointersRef.current.values());
+      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      const ratio = dist / pinchStartRef.current.dist;
+      const nextZ = pinchStartRef.current.zoom + Math.log2(Math.max(0.2, ratio));
+      setZoom(Number(Math.max(MIN_ZOOM, Math.min(maxZoom, nextZ)).toFixed(2)));
+      return;
+    }
+
+    if (!dragging || !dragStartRef.current) return;
+    const dx = e.clientX - dragStartRef.current.pointerX;
+    const dy = e.clientY - dragStartRef.current.pointerY;
+    const nextCenter = worldToLatLng(
+      dragStartRef.current.worldX - dx,
+      dragStartRef.current.worldY - dy,
+      dragStartRef.current.zoom
+    );
+    setCenter(nextCenter);
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    activePointersRef.current.delete(e.pointerId);
+    if (activePointersRef.current.size < 2) {
+      pinchStartRef.current = null;
+    }
+    if (activePointersRef.current.size === 0) {
+      dragStartRef.current = null;
+      setDragging(false);
+    }
+  };
+
+  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    applyZoomDelta(e.deltaY < 0 ? 0.65 : -0.65);
+  };
+
+  const tileZoom = Math.min(maxNativeTileZoom, Math.max(Math.ceil(MIN_ZOOM), Math.floor(zoom)));
+  const tileScale = Math.pow(2, zoom - tileZoom);
+  const centerWorld = useMemo(
+    () => latLngToWorld(center.lat, center.lng, zoom),
+    [center.lat, center.lng, zoom]
+  );
+
+  const toScreen = useCallback(
+    (coord: Coordinates) => {
+      const w = latLngToWorld(coord.lat, coord.lng, zoom);
+      return {
+        x: size.width / 2 + (w.x - centerWorld.x),
+        y: size.height / 2 + (w.y - centerWorld.y),
+      };
+    },
+    [zoom, size.width, size.height, centerWorld.x, centerWorld.y]
+  );
+
+  const visibleTiles = useMemo(() => {
+    const scaledTilePx = TILE_SIZE * tileScale;
+    const halfW = size.width / 2;
+    const halfH = size.height / 2;
+    const maxTileIdx = Math.pow(2, tileZoom);
+
+    const minTx = Math.floor((centerWorld.x - halfW) / scaledTilePx) - 1;
+    const maxTx = Math.floor((centerWorld.x + halfW) / scaledTilePx) + 1;
+    const minTy = Math.max(0, Math.floor((centerWorld.y - halfH) / scaledTilePx) - 1);
+    const maxTy = Math.min(
+      maxTileIdx - 1,
+      Math.floor((centerWorld.y + halfH) / scaledTilePx) + 1
+    );
+
+    const tiles: Array<{
+      key: string;
+      tx: number;
+      ty: number;
+      wrapX: number;
+      left: number;
+      top: number;
+      sizePx: number;
+    }> = [];
+
+    for (let tx = minTx; tx <= maxTx; tx++) {
+      const wrapX = ((tx % maxTileIdx) + maxTileIdx) % maxTileIdx;
+      const left = halfW + tx * scaledTilePx - centerWorld.x;
+      for (let ty = minTy; ty <= maxTy; ty++) {
+        const top = halfH + ty * scaledTilePx - centerWorld.y;
+        tiles.push({
+          key: `${mode}-${tileZoom}-${wrapX}-${ty}-${tx}`,
+          tx,
+          ty,
+          wrapX,
+          left,
+          top,
+          sizePx: scaledTilePx + 0.6,
+        });
+      }
+    }
+    return tiles;
+  }, [tileZoom, tileScale, size.width, size.height, centerWorld.x, centerWorld.y, mode]);
+
+  const trailPolylineStr = useMemo(
+    () =>
+      trailVertices
+        .map((pt) => {
+          const s = toScreen(pt);
+          return `${s.x.toFixed(1)},${s.y.toFixed(1)}`;
+        })
+        .join(' '),
+    [trailVertices, toScreen]
+  );
+
+  const customGpxPolylineStr = useMemo(() => {
+    if (!hasCustomGpx || !customGpxRoute) return '';
+    return customGpxRoute.coordinates
+      .map((pt) => {
+        const s = toScreen(pt);
+        return `${s.x.toFixed(1)},${s.y.toFixed(1)}`;
+      })
+      .join(' ');
+  }, [hasCustomGpx, customGpxRoute, toScreen]);
+
+  const recordedPolylineStr = useMemo(
+    () =>
+      recordedPoints
+        .map((pt) => {
+          const s = toScreen(pt);
+          return `${s.x.toFixed(1)},${s.y.toFixed(1)}`;
+        })
+        .join(' '),
+    [recordedPoints, toScreen]
+  );
+
+  // Zoom-aware clustering & slim badge computation for Pos markers
+  const clusteredMarkers = useMemo<ClusteredMarkerItem[]>(() => {
+    const visible = alignedPosts
+      .map((post, idx) => ({ post, idx, pt: toScreen(post.coordinates) }))
+      .filter(
+        ({ pt }) =>
+          pt.x >= -60 && pt.x <= size.width + 60 && pt.y >= -40 && pt.y <= size.height + 40
+      );
+
+    // Keep Basecamp (idx=0), Summit, and currently selected Pos unclustered
+    const shouldCluster = zoom < 13.6;
+    if (!shouldCluster) {
+      return visible.map(({ post, idx, pt }) => ({
+        kind: 'post',
+        id: post.id,
+        x: pt.x,
+        y: pt.y,
+        post,
+        postIdx: idx,
+      }));
+    }
+
+    const clusterRadiusPx = zoom < 12.2 ? 44 : 34;
+    const pinned: ClusteredMarkerItem[] = [];
+    const intermediates: Array<{ post: HikingPost; idx: number; pt: { x: number; y: number } }> = [];
+
+    for (const item of visible) {
+      if (item.idx === 0 || item.post.isSummit || item.post.id === sheetPostId) {
+        pinned.push({
+          kind: 'post',
+          id: item.post.id,
+          x: item.pt.x,
+          y: item.pt.y,
+          post: item.post,
+          postIdx: item.idx,
+        });
+      } else {
+        intermediates.push(item);
+      }
+    }
+
+    const used = new Array<boolean>(intermediates.length).fill(false);
+    const groups: ClusteredMarkerItem[] = [];
+
+    for (let i = 0; i < intermediates.length; i++) {
+      if (used[i]) continue;
+      used[i] = true;
+      const seed = intermediates[i];
+      const members = [{ post: seed.post, idx: seed.idx, pt: seed.pt }];
+
+      for (let j = i + 1; j < intermediates.length; j++) {
+        if (used[j]) continue;
+        const cand = intermediates[j];
+        const dist = Math.hypot(cand.pt.x - seed.pt.x, cand.pt.y - seed.pt.y);
+        if (dist <= clusterRadiusPx) {
+          used[j] = true;
+          members.push({ post: cand.post, idx: cand.idx, pt: cand.pt });
+        }
+      }
+
+      if (members.length === 1) {
+        groups.push({
+          kind: 'post',
+          id: members[0].post.id,
+          x: members[0].pt.x,
+          y: members[0].pt.y,
+          post: members[0].post,
+          postIdx: members[0].idx,
+        });
+      } else {
+        const avgX = members.reduce((s, m) => s + m.pt.x, 0) / members.length;
+        const avgY = members.reduce((s, m) => s + m.pt.y, 0) / members.length;
+        const avgLat =
+          members.reduce((s, m) => s + m.post.coordinates.lat, 0) / members.length;
+        const avgLng =
+          members.reduce((s, m) => s + m.post.coordinates.lng, 0) / members.length;
+        groups.push({
+          kind: 'cluster',
+          id: `cluster-${members.map((m) => m.idx).join('-')}`,
+          x: avgX,
+          y: avgY,
+          posts: members.map((m) => ({ post: m.post, idx: m.idx })),
+          centerCoord: { lat: avgLat, lng: avgLng },
+        });
+      }
+    }
+
+    return [...groups, ...pinned];
+  }, [alignedPosts, toScreen, size.width, size.height, zoom, sheetPostId]);
+
+  const gpxMarkers = useMemo(() => {
+    if (!hasCustomGpx || !customGpxRoute) return [];
+    const coords = customGpxRoute.coordinates;
+    const markers: Array<{ id: string; label: string; coord: Coordinates; kind: 'start' | 'end' | 'wpt' }> = [
+      { id: 'gpx-start', label: 'Start GPX', coord: coords[0], kind: 'start' },
+      { id: 'gpx-end', label: 'Akhir GPX', coord: coords[coords.length - 1], kind: 'end' },
+    ];
+    (customGpxRoute.waypoints || []).slice(0, 14).forEach((wpt, i) => {
+      markers.push({
+        id: `gpx-wpt-${i}`,
+        label: wpt.name,
+        coord: { lat: wpt.lat, lng: wpt.lng },
+        kind: 'wpt',
+      });
+    });
+    return markers;
+  }, [hasCustomGpx, customGpxRoute]);
+
+  const hikerScreen = hikerCoords ? toScreen(hikerCoords) : null;
+  const beaconRotationDeg = hikerHeadingDeg ?? trailPosition.bearingToNextPostDeg ?? 0;
+  const isSlimBadgeMode = zoom < 13.8;
+  const activeSheetPost = sheetPostId
+    ? alignedPosts.find((p) => p.id === sheetPostId) ?? null
+    : null;
+
+  return (
+    <div
+      ref={containerRef}
+      data-testid="slippy-live-map"
+      data-map-type={mode === 'satellite' ? 'esri-satellite' : 'osm-terrain'}
+      data-trail-source={
+        hasCustomGpx ? 'custom-gpx' : isRealTrail ? trailRoute?.source : 'direct-guide'
+      }
+      data-zoom={zoom.toFixed(1)}
+      data-battery-saver={batterySaver ? 'true' : 'false'}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerUp}
+      onPointerLeave={handlePointerUp}
+      onWheel={handleWheel}
+      className={`relative w-full touch-none select-none ${
+        compact ? 'h-[320px] sm:h-[360px]' : 'h-[390px] sm:h-[480px] lg:h-[580px]'
+      } rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 ${
+        dragging ? 'cursor-grabbing' : 'cursor-grab'
+      } ${mode === 'satellite' ? 'bg-[#0C1914]' : 'bg-[#E5E7DF]'}`}
+      role="region"
+      aria-label={`Peta ${mode === 'satellite' ? 'Satelit Esri' : 'Medan OpenTopoMap'} ${mountain.name}`}
+    >
+      {/* Raster Map Tile Layer (OpenTopoMap/OSM or Esri World Imagery) */}
+      <div className="absolute inset-0 overflow-hidden pointer-events-none">
+        {visibleTiles.map((tile) => {
+          const tileFallbackKey = `${tileZoom}-${tile.wrapX}-${tile.ty}`;
+          const useFallback = Boolean(fallbackTiles[tileFallbackKey]);
+          const src = getTileUrl(mode, tileZoom, tile.wrapX, tile.ty, useFallback);
+          return (
+            <img
+              key={tile.key}
+              src={src}
+              alt=""
+              draggable={false}
+              decoding="async"
+              onError={() => {
+                if (mode === 'terrain' && !useFallback) {
+                  setFallbackTiles((prev) => ({ ...prev, [tileFallbackKey]: true }));
+                }
+              }}
+              style={{
+                position: 'absolute',
+                left: `${tile.left}px`,
+                top: `${tile.top}px`,
+                width: `${tile.sizePx}px`,
+                height: `${tile.sizePx}px`,
+                maxWidth: 'none',
+              }}
+            />
+          );
+        })}
+      </div>
+
+      {/* Crisp SVG Vector Trail, Custom GPX & Live GPS Overlay */}
+      <svg
+        width={size.width}
+        height={size.height}
+        className="absolute inset-0 pointer-events-none"
+      >
+        {/* Official Trail Polyline (muted slightly if viewing custom GPX overlay) */}
+        {trailPolylineStr && (
+          <g opacity={hasCustomGpx ? 0.35 : 1}>
+            {isRealTrail ? (
+              <>
+                <polyline
+                  points={trailPolylineStr}
+                  fill="none"
+                  stroke={
+                    mode === 'satellite' ? 'rgba(15, 23, 42, 0.85)' : 'rgba(255, 255, 255, 0.92)'
+                  }
+                  strokeWidth={7.5}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                <polyline
+                  data-testid="slippy-official-trail"
+                  points={trailPolylineStr}
+                  fill="none"
+                  stroke={mode === 'satellite' ? '#FACC15' : '#059669'}
+                  strokeWidth={4}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </>
+            ) : (
+              <polyline
+                data-testid="slippy-official-trail"
+                points={trailPolylineStr}
+                fill="none"
+                stroke={mode === 'satellite' ? '#FDE047' : '#059669'}
+                strokeWidth={3.5}
+                strokeDasharray="8 6"
+                strokeLinecap="round"
+              />
+            )}
+          </g>
+        )}
+
+        {/* Uploaded Custom GPX Track (High-Contrast Primary Overlay) */}
+        {hasCustomGpx && customGpxPolylineStr && (
+          <g data-testid="slippy-custom-gpx-trail">
+            <polyline
+              points={customGpxPolylineStr}
+              fill="none"
+              stroke="rgba(15, 23, 42, 0.88)"
+              strokeWidth={8}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <polyline
+              points={customGpxPolylineStr}
+              fill="none"
+              stroke="#22D3EE"
+              strokeWidth={4.2}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </g>
+        )}
+
+        {/* Recorded GPS Breadcrumb Track */}
+        {!hasCustomGpx && recordedPoints.length > 1 && recordedPolylineStr && (
+          <polyline
+            points={recordedPolylineStr}
+            fill="none"
+            stroke="#38BDF8"
+            strokeWidth={4.5}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        )}
+
+        {/* Live Hiker GPS Beacon */}
+        {hikerScreen && (
+          <g transform={`translate(${hikerScreen.x}, ${hikerScreen.y})`}>
+            <circle
+              cx={0}
+              cy={0}
+              r={18}
+              fill={trailPosition.isOffTrack ? '#F43F5E' : '#0EA5E9'}
+              fillOpacity={0.28}
+            />
+            <g transform={`rotate(${beaconRotationDeg})`}>
+              <polygon
+                points="0,-16 -6,-6 6,-6"
+                fill={trailPosition.isOffTrack ? '#F43F5E' : '#38BDF8'}
+                stroke="#FFFFFF"
+                strokeWidth={1.3}
+              />
+            </g>
+            <circle
+              cx={0}
+              cy={0}
+              r={6.5}
+              fill={trailPosition.isOffTrack ? '#F43F5E' : '#0EA5E9'}
+              stroke="#FFFFFF"
+              strokeWidth={2.5}
+            />
+          </g>
+        )}
+      </svg>
+
+      {/* Interactive Pos Markers (Zoom-Out Clustered + Slim Badges) */}
+      <div className="absolute inset-0 pointer-events-none overflow-hidden">
+        {clusteredMarkers.map((item) => {
+          if (item.kind === 'cluster' && item.posts && item.centerCoord) {
+            return (
+              <button
+                key={item.id}
+                type="button"
+                data-map-interactive="true"
+                data-testid="pos-cluster-badge"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setFollowGps(false);
+                  setCenter(item.centerCoord!);
+                  applyZoomDelta(1.8);
+                }}
+                style={{
+                  position: 'absolute',
+                  left: `${item.x}px`,
+                  top: `${item.y}px`,
+                  transform: 'translate(-50%, -50%)',
+                  zIndex: 18,
+                }}
+                title={`Zoom ke ${item.posts.length} pos: ${item.posts.map((p) => p.post.name).join(', ')}`}
+                className="pointer-events-auto inline-flex items-center justify-center px-2 h-6 rounded-full bg-slate-900/95 text-emerald-300 border border-emerald-400/70 text-[10px] font-mono font-bold shadow-md touch-manipulation cursor-pointer"
+              >
+                +{item.posts.length} Pos
+              </button>
+            );
+          }
+
+          if (!item.post) return null;
+          const post = item.post;
+          const idx = item.postIdx ?? 0;
+          const isSelected = sheetPostId === post.id;
+          const badgeClass = post.isSummit
+            ? 'bg-amber-400 text-slate-950 border-amber-200'
+            : post.isCampRecommended
+            ? 'bg-emerald-500 text-slate-950 border-emerald-200'
+            : idx === 0
+            ? 'bg-blue-500 text-white border-blue-200'
+            : 'bg-slate-900/95 text-white border-slate-300';
+
+          return (
+            <button
+              key={post.id}
+              type="button"
+              data-map-interactive="true"
+              data-testid={`pos-marker-${idx}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                const nextOpen = sheetPostId === post.id ? null : post.id;
+                setSheetPostId(nextOpen);
+                setSheetExpanded(false);
+                onSelectPost(nextOpen ? post : null);
+              }}
+              style={{
+                position: 'absolute',
+                left: `${item.x}px`,
+                top: `${item.y}px`,
+                transform: 'translate(-50%, -50%)',
+                zIndex: isSelected ? 35 : post.isSummit ? 25 : 15,
+              }}
+              title={`${post.name} (${post.elevationM} mdpl)`}
+              className={`pointer-events-auto flex items-center justify-center border font-semibold shadow-md touch-manipulation cursor-pointer ${
+                batterySaver ? '' : 'transition-transform'
+              } ${badgeClass} ${
+                isSlimBadgeMode && !isSelected
+                  ? 'w-6 h-6 rounded-full text-[10px]'
+                  : 'gap-1 px-1.5 py-0.5 rounded-md text-[10px]'
+              } ${isSelected ? 'ring-2 ring-amber-400' : ''}`}
+            >
+              <span className="font-mono leading-none">{post.isSummit ? '▲' : idx}</span>
+              {(!isSlimBadgeMode || isSelected) && (
+                <span className={zoom >= 15 ? 'max-w-[100px] truncate' : 'max-w-[66px] truncate'}>
+                  {post.name.split(' ')[0]}
+                </span>
+              )}
+            </button>
+          );
+        })}
+
+        {/* Uploaded GPX Start / End / Waypoint Markers */}
+        {gpxMarkers.map((wm) => {
+          const pt = toScreen(wm.coord);
+          if (pt.x < -50 || pt.x > size.width + 50 || pt.y < -30 || pt.y > size.height + 30) {
+            return null;
+          }
+          const colorCls =
+            wm.kind === 'start'
+              ? 'bg-cyan-500 text-slate-950 border-cyan-100'
+              : wm.kind === 'end'
+              ? 'bg-fuchsia-500 text-white border-fuchsia-100'
+              : 'bg-slate-950/90 text-cyan-200 border-cyan-400/70';
+          return (
+            <div
+              key={wm.id}
+              data-testid={wm.kind === 'start' ? 'gpx-start-marker' : wm.kind === 'end' ? 'gpx-end-marker' : undefined}
+              style={{
+                position: 'absolute',
+                left: `${pt.x}px`,
+                top: `${pt.y}px`,
+                transform: 'translate(-50%, -50%)',
+                zIndex: 28,
+              }}
+              className={`px-1.5 py-0.5 rounded-md border text-[9.5px] font-semibold shadow-md whitespace-nowrap ${colorCls}`}
+            >
+              {wm.label}
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Top-Left Map Mode & Trail Source HUD */}
+      <div className="absolute top-2.5 left-2.5 z-20 max-w-[calc(100%-64px)] px-2.5 py-1.5 rounded-lg bg-slate-950/85 text-white backdrop-blur-sm border border-white/15 shadow-md text-[11px] pointer-events-none">
+        <div className="flex items-center gap-1.5 font-semibold truncate">
+          <span
+            className={`w-2 h-2 rounded-full shrink-0 ${
+              hasCustomGpx
+                ? 'bg-cyan-400'
+                : isRealTrail
+                ? mode === 'satellite'
+                  ? 'bg-amber-400'
+                  : 'bg-emerald-400'
+                : 'bg-slate-400'
+            }`}
+          />
+          <span className="truncate">
+            {mode === 'satellite' ? 'Satelit Esri' : 'OpenTopoMap'} ·{' '}
+            {hasCustomGpx && customGpxRoute
+              ? `Jalur GPX (${customGpxRoute.distanceKm} km)`
+              : trailLoading
+              ? 'Memuat jalur asli...'
+              : isRealTrail
+              ? `Jalur Asli OSM (${trailRoute?.distanceKm} km)`
+              : 'Panduan Antar Pos'}
+          </span>
+        </div>
+      </div>
+
+      {/* Right-Side Mobile-Friendly Zoom, Fit Trail & GPS Follow Controls */}
+      <div className="absolute top-2.5 right-2.5 z-20 flex flex-col gap-1.5">
+        <button
+          type="button"
+          data-map-interactive="true"
+          onClick={() => applyZoomDelta(1)}
+          aria-label="Perbesar peta online"
+          title="Perbesar peta"
+          className="w-10 h-10 rounded-lg bg-slate-950/88 hover:bg-slate-900 text-white border border-white/20 shadow-md flex items-center justify-center touch-manipulation cursor-pointer"
+        >
+          <Plus className="w-4 h-4" />
+        </button>
+        <div
+          data-testid="online-zoom-level"
+          className="w-10 py-0.5 rounded-md bg-slate-950/82 border border-white/15 text-[10px] font-mono font-semibold text-center text-slate-100 tabular-nums"
+        >
+          Z{Math.round(zoom)}
+        </div>
+        <button
+          type="button"
+          data-map-interactive="true"
+          onClick={() => applyZoomDelta(-1)}
+          aria-label="Perkecil peta online"
+          title="Perkecil peta"
+          className="w-10 h-10 rounded-lg bg-slate-950/88 hover:bg-slate-900 text-white border border-white/20 shadow-md flex items-center justify-center touch-manipulation cursor-pointer"
+        >
+          <Minus className="w-4 h-4" />
+        </button>
+        <button
+          type="button"
+          data-map-interactive="true"
+          onClick={() => {
+            setFollowGps(false);
+            fitTrail();
+          }}
+          aria-label="Tampilkan seluruh jalur"
+          title="Tampilkan seluruh jalur"
+          className="w-10 h-10 rounded-lg bg-slate-950/88 hover:bg-slate-900 text-white border border-white/20 shadow-md flex items-center justify-center touch-manipulation cursor-pointer"
+        >
+          <Maximize2 className="w-4 h-4" />
+        </button>
+        {hikerCoords && (
+          <button
+            type="button"
+            data-map-interactive="true"
+            onClick={() => setFollowGps((v) => !v)}
+            aria-label="Ikuti posisi GPS di peta online"
+            title={followGps ? 'Auto-ikuti GPS aktif' : 'Pusatkan ke posisi saya'}
+            className={`w-10 h-10 rounded-lg border shadow-md flex items-center justify-center touch-manipulation cursor-pointer ${
+              followGps
+                ? 'bg-sky-500 text-white border-sky-300'
+                : 'bg-slate-950/88 text-white border-white/20 hover:bg-slate-900'
+            }`}
+          >
+            <LocateFixed className="w-4 h-4" />
+          </button>
+        )}
+      </div>
+
+      {/* Slim 1-Row Bottom Toast / Expandable Thin Bottom Sheet for Selected Pos */}
+      {activeSheetPost && (
+        <div
+          data-map-interactive="true"
+          data-testid="map-pos-bottom-sheet"
+          className="absolute bottom-2 left-2 right-2 z-30 rounded-xl bg-slate-950/94 text-white border border-white/15 backdrop-blur-md shadow-xl overflow-hidden"
+        >
+          <div className="flex items-center justify-between gap-2 px-3 py-2">
+            <button
+              type="button"
+              onClick={() => setSheetExpanded((v) => !v)}
+              className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+            >
+              <span
+                className={`w-5 h-5 rounded-full text-[10px] font-mono font-bold flex items-center justify-center shrink-0 ${
+                  activeSheetPost.isSummit
+                    ? 'bg-amber-400 text-slate-950'
+                    : activeSheetPost.isCampRecommended
+                    ? 'bg-emerald-500 text-slate-950'
+                    : activeSheetPost.order === 0
+                    ? 'bg-blue-500 text-white'
+                    : 'bg-slate-700 text-white'
+                }`}
+              >
+                {activeSheetPost.isSummit ? '▲' : activeSheetPost.order}
+              </span>
+              <span className="text-xs font-semibold text-white truncate">
+                {activeSheetPost.name}
+              </span>
+              <span className="text-[11px] font-mono text-emerald-300 tabular-nums shrink-0">
+                {activeSheetPost.elevationM.toLocaleString('id-ID')}m · {activeSheetPost.cumulativeKm} km
+              </span>
+            </button>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => setSheetExpanded((v) => !v)}
+                aria-label={sheetExpanded ? 'Ringkas detail pos' : 'Lihat detail pos'}
+                className="p-1 rounded-md hover:bg-white/10 text-slate-300 cursor-pointer"
+              >
+                {sheetExpanded ? (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronUp className="w-3.5 h-3.5" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSheetPostId(null);
+                  setSheetExpanded(false);
+                  onSelectPost(null);
+                }}
+                aria-label="Tutup detail pos"
+                className="p-1 rounded-md hover:bg-white/10 text-slate-300 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+          {sheetExpanded && (
+            <div className="px-3 pb-2.5 pt-1 border-t border-white/10 text-[11px] space-y-1">
+              <p className="text-slate-200 leading-relaxed">{activeSheetPost.terrainNote}</p>
+              {activeSheetPost.facilities.length > 0 && (
+                <p className="text-amber-300 font-medium">
+                  Fasilitas: {activeSheetPost.facilities.join(' · ')}
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Compact Attribution Footer (hidden when bottom sheet is open so no overlap) */}
+      {!activeSheetPost && (
+        <div className="absolute bottom-1.5 right-2 z-20 px-1.5 py-0.5 rounded bg-slate-950/70 text-[9.5px] text-slate-200 pointer-events-none">
+          {mode === 'satellite' ? 'Esri World Imagery · OSM' : 'OpenTopoMap · OpenStreetMap'}
+        </div>
+      )}
+    </div>
+  );
+};

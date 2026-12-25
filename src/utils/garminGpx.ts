@@ -1,5 +1,12 @@
-import { HikingPost, MountainInfo, SavedTrackSession, TrackPoint } from '../types/hiking';
-import { haversineDistanceKm } from './hikingMath';
+import {
+  BasecampRoute,
+  GpxWaypoint,
+  HikingPost,
+  MountainInfo,
+  SavedTrackSession,
+  TrackPoint,
+} from '../types/hiking';
+import { buildRealisticTrailPath, haversineDistanceKm } from './hikingMath';
 
 export interface ParsedGpxTrack {
   name: string;
@@ -10,6 +17,7 @@ export interface ParsedGpxTrack {
   maxElevationM: number;
   avgHeartRateBpm?: number;
   points: TrackPoint[];
+  waypoints: GpxWaypoint[];
 }
 
 export interface HikingHistoryStats {
@@ -35,7 +43,10 @@ function escapeXml(value: string): string {
  * Generates a Garmin Connect / Forerunner 165 compatible GPX 1.1 Course file
  * containing both <wpt> waypoints for every hiking post and interpolated <trkpt> route points.
  */
-export function generateOfficialRouteGpx(mountain: MountainInfo): string {
+export function generateOfficialRouteGpx(
+  mountain: MountainInfo,
+  realTrailCoords?: Array<{ lat: number; lng: number }> | null
+): string {
   const courseName = `${mountain.name} - ${mountain.mainRoute}`;
   const safeName = escapeXml(courseName);
   const nowIso = new Date().toISOString();
@@ -67,29 +78,12 @@ export function generateOfficialRouteGpx(mountain: MountainInfo): string {
     })
     .join('\n');
 
-  // Interpolate intermediate points between posts so Garmin breadcrumb course stays smooth
-  const trackPoints: Array<{ lat: number; lng: number; ele: number }> = [];
-  for (let i = 0; i < mountain.posts.length; i++) {
-    const curr = mountain.posts[i];
-    trackPoints.push({
-      lat: curr.coordinates.lat,
-      lng: curr.coordinates.lng,
-      ele: curr.elevationM,
-    });
-
-    if (i < mountain.posts.length - 1) {
-      const next = mountain.posts[i + 1];
-      const steps = 4;
-      for (let s = 1; s < steps; s++) {
-        const ratio = s / steps;
-        trackPoints.push({
-          lat: curr.coordinates.lat + (next.coordinates.lat - curr.coordinates.lat) * ratio,
-          lng: curr.coordinates.lng + (next.coordinates.lng - curr.coordinates.lng) * ratio,
-          ele: Math.round(curr.elevationM + (next.elevationM - curr.elevationM) * ratio),
-        });
-      }
-    }
-  }
+  // Export real OSM/GPX footpath coordinates when available, or clean Pos-to-Pos route
+  const trackPoints = buildRealisticTrailPath(mountain.posts, realTrailCoords).map((pt) => ({
+    lat: pt.lat,
+    lng: pt.lng,
+    ele: pt.elevationM,
+  }));
 
   const trkpts = trackPoints
     .map(
@@ -101,7 +95,7 @@ export function generateOfficialRouteGpx(mountain: MountainInfo): string {
     .join('\n');
 
   return `<?xml version="1.0" encoding="UTF-8"?>
-<gpx version="1.1" creator="NusaPuncak - Garmin GPX Course" xmlns="http://www.topografix.com/GPX/1/1">
+<gpx version="1.1" creator="MountBlanc - Garmin GPX Course" xmlns="http://www.topografix.com/GPX/1/1">
   <metadata>
     <name>${safeName}</name>
     <desc>${escapeXml(`Jalur resmi pendakian ${mountain.name} (${mountain.elevationM} mdpl) via ${mountain.mainRoute}`)}</desc>
@@ -216,6 +210,31 @@ export function parseGpxXml(xmlText: string): ParsedGpxTrack {
       ? Math.round(hrValues.reduce((sum, v) => sum + v, 0) / hrValues.length)
       : undefined;
 
+  // Parse optional <wpt> waypoints embedded in the GPX file
+  const wptRegex = /<wpt\b([^>]*?)(?:\/>|>([\s\S]*?)<\/wpt>)/gi;
+  const waypoints: GpxWaypoint[] = [];
+  let wptMatch: RegExpExecArray | null;
+  while ((wptMatch = wptRegex.exec(trimmed)) !== null && waypoints.length < 100) {
+    const attrs = wptMatch[1] || '';
+    const inner = wptMatch[2] || '';
+    const latM = attrs.match(/\blat\s*=\s*["']([^"']+)["']/i);
+    const lonM = attrs.match(/\blon\s*=\s*["']([^"']+)["']/i);
+    if (!latM || !lonM) continue;
+    const lat = Number(latM[1]);
+    const lng = Number(lonM[1]);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+      continue;
+    }
+    const nameM = inner.match(/<name>([\s\S]*?)<\/name>/i);
+    const eleM = inner.match(/<ele>([^<]+)<\/ele>/i);
+    waypoints.push({
+      name: nameM ? nameM[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').trim() : `Titik ${waypoints.length + 1}`,
+      lat,
+      lng,
+      elevationM: eleM && Number.isFinite(Number(eleM[1])) ? Math.round(Number(eleM[1])) : 0,
+    });
+  }
+
   return {
     name: rawName || 'Rekaman GPX Garmin',
     startedAt: new Date(firstTs).toISOString(),
@@ -225,6 +244,7 @@ export function parseGpxXml(xmlText: string): ParsedGpxTrack {
     maxElevationM: Math.round(maxElevationM),
     avgHeartRateBpm,
     points,
+    waypoints,
   };
 }
 
@@ -245,6 +265,40 @@ export function matchMountainByCoordinates(
     }
   }
   return closest;
+}
+
+/**
+ * Matches an uploaded GPX track to the closest mountain AND exact basecamp route
+ * by comparing both the GPX start and midpoint/peak against every basecamp's trailhead.
+ */
+export function matchMountainAndBasecampByGpx(
+  points: TrackPoint[],
+  mountains: MountainInfo[]
+): { mountain: MountainInfo; basecamp: BasecampRoute; distanceKm: number } | null {
+  if (points.length === 0) return null;
+  const start = points[0];
+  const end = points[points.length - 1];
+  const mid = points[Math.floor(points.length / 2)];
+
+  let best: { mountain: MountainInfo; basecamp: BasecampRoute; distanceKm: number } | null = null;
+  let bestScore = 12; // max 12 km tolerance from known trailhead
+
+  for (const m of mountains) {
+    for (const bc of m.basecamps) {
+      const bcStart = bc.posts[0]?.coordinates ?? bc.center;
+      const bcEnd = bc.posts[bc.posts.length - 1]?.coordinates ?? bc.center;
+      const dStart = Math.min(haversineDistanceKm(start, bcStart), haversineDistanceKm(end, bcStart));
+      const dMid = haversineDistanceKm(mid, bc.center);
+      const dSummit = Math.min(haversineDistanceKm(mid, bcEnd), haversineDistanceKm(end, bcEnd));
+      const score = dStart * 0.65 + Math.min(dMid, dSummit) * 0.35;
+      if (score < bestScore) {
+        bestScore = score;
+        best = { mountain: m, basecamp: bc, distanceKm: Number(dStart.toFixed(2)) };
+      }
+    }
+  }
+
+  return best;
 }
 
 /**

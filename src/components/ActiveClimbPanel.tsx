@@ -1,6 +1,11 @@
 import React from 'react';
 import {
   AlertTriangle,
+  ArrowDownRight,
+  ArrowUpRight,
+  BatteryCharging,
+  Bell,
+  BellOff,
   CheckCircle2,
   Clock,
   Compass,
@@ -22,10 +27,14 @@ import {
   X,
 } from 'lucide-react';
 import {
+  ClimbDirection,
   Coordinates,
+  GeoJsonFeatureCollection,
   HikingPost,
+  MapEngineType,
   MountainInfo,
   MountainWeatherData,
+  ResolvedTrailRoute,
   TrackPoint,
 } from '../types/hiking';
 import { ActiveClimbSnapshot } from '../utils/activeClimb';
@@ -36,6 +45,14 @@ import {
 } from '../utils/hikingMath';
 import { LiveTrailMap } from './LiveTrailMap';
 
+export interface OffTrackAlarmUiState {
+  isOffTrack: boolean;
+  elapsedSec: number;
+  alarmActive: boolean;
+  secondsUntilAlarm: number;
+  isMuted: boolean;
+}
+
 interface ActiveClimbBarProps {
   mountain: MountainInfo;
   isTracking: boolean;
@@ -44,6 +61,10 @@ interface ActiveClimbBarProps {
   elapsedSeconds: number;
   trailPosition: TrailPositionStatus;
   snapshot: ActiveClimbSnapshot;
+  climbDirection: ClimbDirection;
+  onChangeClimbDirection: (dir: ClimbDirection) => void;
+  batterySaverMode: boolean;
+  offTrackAlarm: OffTrackAlarmUiState;
   liveHeartRateBpm: number | null;
   onStartOrResume: () => void;
   onPause: () => void;
@@ -60,6 +81,10 @@ export const ActiveClimbBar: React.FC<ActiveClimbBarProps> = ({
   elapsedSeconds,
   trailPosition,
   snapshot,
+  climbDirection,
+  onChangeClimbDirection,
+  batterySaverMode,
+  offTrackAlarm,
   liveHeartRateBpm,
   onStartOrResume,
   onPause,
@@ -68,12 +93,15 @@ export const ActiveClimbBar: React.FC<ActiveClimbBarProps> = ({
   isOnMapTab,
 }) => {
   const isOffTrack = hasSessionProgress && trailPosition.isOffTrack;
+  const isDescent = climbDirection === 'turun';
 
   return (
     <section
       data-testid="active-climb-bar"
       aria-label="Ringkasan pendakian yang sedang berlangsung"
-      className={`border-b transition-colors ${
+      className={`border-b ${
+        batterySaverMode ? '' : 'transition-colors'
+      } ${
         isOffTrack
           ? 'bg-red-950/90 border-red-500/60 text-white'
           : isTracking
@@ -84,32 +112,38 @@ export const ActiveClimbBar: React.FC<ActiveClimbBarProps> = ({
       <div className="max-w-7xl mx-auto px-3.5 sm:px-6 py-2.5 space-y-2">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
           {/* Left: Climb Status + Current Position & Next Pos */}
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 min-w-0">
+          <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5 min-w-0">
             <div className="flex items-center gap-2 min-w-0">
               <span
                 className={`w-2.5 h-2.5 rounded-full shrink-0 ${
                   isOffTrack
-                    ? 'bg-red-400 animate-ping'
+                    ? `bg-red-400 ${batterySaverMode ? '' : 'animate-ping'}`
                     : isTracking
-                    ? 'bg-emerald-400 animate-pulse'
+                    ? `bg-emerald-400 ${batterySaverMode ? '' : 'animate-pulse'}`
                     : 'bg-amber-400'
                 }`}
               />
               <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-emerald-300 shrink-0">
                 {isOffTrack
-                  ? 'KELUAR JALUR'
+                  ? offTrackAlarm.alarmActive
+                    ? 'ALARM KELUAR JALUR'
+                    : 'KELUAR JALUR'
                   : isTracking
-                  ? 'SEDANG MENDAKI'
+                  ? isDescent
+                    ? 'SEDANG TURUN'
+                    : 'SEDANG NAIK'
                   : hasSessionProgress
-                  ? 'JEDA MENDAKI'
-                  : 'SIAP MENDAKI'}
+                  ? 'JEDA'
+                  : isDescent
+                  ? 'SIAP TURUN'
+                  : 'SIAP NAIK'}
               </span>
               <span className="text-xs sm:text-sm font-semibold text-white truncate">
                 {mountain.name} · {mountain.activeBasecamp?.shortName || mountain.mainRoute}
               </span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-mono tabular-nums text-slate-200">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-mono tabular-nums text-slate-200">
               <span className="text-emerald-300 font-bold">
                 {Math.round(hikerElevationM).toLocaleString('id-ID')} mdpl
               </span>
@@ -127,7 +161,9 @@ export const ActiveClimbBar: React.FC<ActiveClimbBarProps> = ({
                     )
                   </>
                 ) : (
-                  <strong className="font-sans text-amber-300">Tiba di Puncak!</strong>
+                  <strong className="font-sans text-amber-300">
+                    {isDescent ? 'Tiba di Basecamp!' : 'Tiba di Puncak!'}
+                  </strong>
                 )}
               </span>
               {elapsedSeconds > 0 && (
@@ -154,13 +190,48 @@ export const ActiveClimbBar: React.FC<ActiveClimbBarProps> = ({
             </div>
           </div>
 
-          {/* Right: Quick 1-Tap Field Controls */}
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Right: Quick 1-Tap Direction Toggle + Field Controls */}
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
+            <div
+              role="group"
+              aria-label="Arah pendakian"
+              className="inline-flex items-center p-0.5 rounded-lg bg-white/10 border border-white/15 text-[11px]"
+            >
+              <button
+                type="button"
+                data-testid="bar-mode-naik"
+                aria-pressed={climbDirection === 'naik'}
+                onClick={() => onChangeClimbDirection('naik')}
+                className={`min-h-[32px] px-2 rounded-md font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                  climbDirection === 'naik'
+                    ? 'bg-emerald-500 text-slate-950'
+                    : 'text-slate-200 hover:text-white'
+                }`}
+              >
+                <ArrowUpRight className="w-3 h-3" />
+                Naik
+              </button>
+              <button
+                type="button"
+                data-testid="bar-mode-turun"
+                aria-pressed={climbDirection === 'turun'}
+                onClick={() => onChangeClimbDirection('turun')}
+                className={`min-h-[32px] px-2 rounded-md font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                  climbDirection === 'turun'
+                    ? 'bg-sky-400 text-slate-950'
+                    : 'text-slate-200 hover:text-white'
+                }`}
+              >
+                <ArrowDownRight className="w-3 h-3" />
+                Turun
+              </button>
+            </div>
+
             {isTracking ? (
               <button
                 type="button"
                 onClick={onPause}
-                className="min-h-[36px] px-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                className="min-h-[36px] px-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
               >
                 <Pause className="w-3.5 h-3.5" />
                 Jeda
@@ -169,17 +240,18 @@ export const ActiveClimbBar: React.FC<ActiveClimbBarProps> = ({
               <button
                 type="button"
                 onClick={onStartOrResume}
-                className="min-h-[36px] px-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                className="min-h-[36px] px-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
               >
                 <Play className="w-3.5 h-3.5" />
-                {hasSessionProgress ? 'Lanjutkan' : 'Mulai Mendaki'}
+                {hasSessionProgress ? 'Lanjutkan' : isDescent ? 'Mulai Turun' : 'Mulai Mendaki'}
               </button>
             )}
 
             <button
               type="button"
+              data-testid="open-focus-mode-btn"
               onClick={onOpenFocusCockpit}
-              className="min-h-[36px] px-3 rounded-lg bg-white/12 hover:bg-white/20 border border-white/15 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+              className="min-h-[36px] px-3 rounded-lg bg-white/12 hover:bg-white/20 border border-white/15 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
               <Maximize2 className="w-3.5 h-3.5 text-emerald-300" />
               Mode Fokus
@@ -189,7 +261,7 @@ export const ActiveClimbBar: React.FC<ActiveClimbBarProps> = ({
               <button
                 type="button"
                 onClick={onOpenMapTab}
-                className="min-h-[36px] px-2.5 rounded-lg border border-white/15 hover:bg-white/10 text-slate-200 text-xs font-medium inline-flex items-center gap-1 whitespace-nowrap transition-colors"
+                className="min-h-[36px] px-2.5 rounded-lg border border-white/15 hover:bg-white/10 text-slate-200 text-xs font-medium inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
               >
                 <Compass className="w-3.5 h-3.5" />
                 Peta
@@ -198,19 +270,19 @@ export const ActiveClimbBar: React.FC<ActiveClimbBarProps> = ({
           </div>
         </div>
 
-        {/* Thin Visual Summit Progress Bar */}
+        {/* Thin Visual Target Progress Bar */}
         <div className="flex items-center gap-2.5">
           <div
             className="flex-1 h-1.5 rounded-full bg-white/12 overflow-hidden"
             role="progressbar"
-            aria-label="Progres pendakian menuju puncak"
+            aria-label={`Progres menuju ${snapshot.destinationLabel}`}
             aria-valuenow={hasSessionProgress ? trailPosition.trailProgressPercent : 0}
             aria-valuemin={0}
             aria-valuemax={100}
           >
             <div
-              className={`h-full rounded-full transition-all duration-500 ${
-                isOffTrack ? 'bg-red-400' : 'bg-emerald-400'
+              className={`h-full rounded-full ${batterySaverMode ? '' : 'transition-all duration-500'} ${
+                isOffTrack ? 'bg-red-400' : isDescent ? 'bg-sky-400' : 'bg-emerald-400'
               }`}
               style={{
                 width: `${hasSessionProgress ? Math.max(4, trailPosition.trailProgressPercent) : 0}%`,
@@ -219,7 +291,9 @@ export const ActiveClimbBar: React.FC<ActiveClimbBarProps> = ({
           </div>
           <span className="text-[11px] font-mono tabular-nums text-slate-300 shrink-0">
             {hasSessionProgress ? `${trailPosition.trailProgressPercent}%` : '0%'} · Sisa{' '}
-            {snapshot.remainingElevationToSummitM.toLocaleString('id-ID')}m ke puncak
+            {isDescent ? '-' : '+'}
+            {snapshot.remainingElevationToTargetM.toLocaleString('id-ID')}m ke{' '}
+            {snapshot.destinationLabel}
           </span>
         </div>
       </div>
@@ -235,6 +309,13 @@ interface ActiveClimbCockpitModalProps {
   isTracking: boolean;
   trackingSource: 'gps' | 'simulasi';
   onChangeTrackingSource: (src: 'gps' | 'simulasi') => void;
+  climbDirection: ClimbDirection;
+  onChangeClimbDirection: (dir: ClimbDirection) => void;
+  batterySaverMode: boolean;
+  onToggleBatterySaver: () => void;
+  offTrackAlarm: OffTrackAlarmUiState;
+  onToggleMuteOffTrackAlarm: () => void;
+  onTestOffTrackAlarm: () => void;
   hikerCoords: Coordinates | null;
   hikerElevationM: number;
   distanceTrackedKm: number;
@@ -244,8 +325,8 @@ interface ActiveClimbCockpitModalProps {
   hikerHeadingDeg: number | null;
   selectedPost: HikingPost | null;
   onSelectPost: (post: HikingPost | null) => void;
-  mapEngine: 'google-terrain' | 'google-satellite' | 'offline-topo';
-  onChangeMapEngine: (engine: 'google-terrain' | 'google-satellite' | 'offline-topo') => void;
+  mapEngine: MapEngineType;
+  onChangeMapEngine: (engine: MapEngineType) => void;
   isOfflineMode: boolean;
   onToggleOfflineMode: () => void;
   canSaveTrack: boolean;
@@ -257,6 +338,10 @@ interface ActiveClimbCockpitModalProps {
   onSaveTrack: () => void;
   onOpenMap: () => void;
   onOpenSos: () => void;
+  trailRoute?: ResolvedTrailRoute | null;
+  customGpxRoute?: ResolvedTrailRoute | null;
+  storedGeoJson?: GeoJsonFeatureCollection | null;
+  trailLoading?: boolean;
 }
 
 export const ActiveClimbCockpitModal: React.FC<ActiveClimbCockpitModalProps> = ({
@@ -267,6 +352,13 @@ export const ActiveClimbCockpitModal: React.FC<ActiveClimbCockpitModalProps> = (
   isTracking,
   trackingSource,
   onChangeTrackingSource,
+  climbDirection,
+  onChangeClimbDirection,
+  batterySaverMode,
+  onToggleBatterySaver,
+  offTrackAlarm,
+  onToggleMuteOffTrackAlarm,
+  onTestOffTrackAlarm,
   hikerCoords,
   hikerElevationM,
   distanceTrackedKm,
@@ -289,11 +381,16 @@ export const ActiveClimbCockpitModal: React.FC<ActiveClimbCockpitModalProps> = (
   onSaveTrack,
   onOpenMap,
   onOpenSos,
+  trailRoute = null,
+  customGpxRoute = null,
+  storedGeoJson = null,
+  trailLoading = false,
 }) => {
   if (!isOpen) return null;
 
   const hasCoords = Boolean(hikerCoords);
   const progressPct = hasCoords ? trailPosition.trailProgressPercent : 0;
+  const isDescent = climbDirection === 'turun';
 
   return (
     <div
@@ -311,14 +408,14 @@ export const ActiveClimbCockpitModal: React.FC<ActiveClimbCockpitModalProps> = (
               <span
                 className={`w-2.5 h-2.5 rounded-full ${
                   hasCoords && trailPosition.isOffTrack
-                    ? 'bg-red-500 animate-ping'
+                    ? `bg-red-500 ${batterySaverMode ? '' : 'animate-ping'}`
                     : isTracking
-                    ? 'bg-emerald-400 animate-pulse'
+                    ? `bg-emerald-400 ${batterySaverMode ? '' : 'animate-pulse'}`
                     : 'bg-amber-400'
                 }`}
               />
               <span className="uppercase tracking-wider font-bold text-emerald-400">
-                Mode Fokus Mendaki · {trackingSource === 'gps' ? 'GPS Satelit' : 'Simulasi'}
+                Mode Fokus · {isDescent ? 'Mode Turun ke Basecamp' : 'Mode Naik ke Puncak'}
               </span>
             </div>
             <h2
@@ -336,30 +433,146 @@ export const ActiveClimbCockpitModal: React.FC<ActiveClimbCockpitModalProps> = (
             type="button"
             onClick={onClose}
             aria-label="Tutup Mode Fokus Mendaki"
-            className="min-h-[44px] min-w-[44px] rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center justify-center shrink-0 transition-colors"
+            className="min-h-[44px] min-w-[44px] rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center justify-center shrink-0 cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* High-Visibility On-Track / Off-Track Status Banner */}
+        {/* Mode Naik / Turun + Mode Hemat Baterai Quick Controls */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          {/* Mode Naik / Turun Toggle */}
+          <div className="rounded-xl border border-slate-800 bg-[#121A24] p-2.5 flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-slate-300 pl-1">Arah Perjalanan</span>
+            <div
+              role="group"
+              aria-label="Mode Naik atau Mode Turun"
+              className="inline-flex p-0.5 rounded-lg bg-[#090E14] border border-slate-800 text-xs"
+            >
+              <button
+                type="button"
+                data-testid="focus-mode-naik"
+                aria-pressed={climbDirection === 'naik'}
+                onClick={() => onChangeClimbDirection('naik')}
+                className={`min-h-[34px] px-3 rounded-md font-bold inline-flex items-center gap-1 cursor-pointer ${
+                  climbDirection === 'naik'
+                    ? 'bg-emerald-500 text-slate-950'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <ArrowUpRight className="w-3.5 h-3.5" />
+                Mode Naik
+              </button>
+              <button
+                type="button"
+                data-testid="focus-mode-turun"
+                aria-pressed={climbDirection === 'turun'}
+                onClick={() => onChangeClimbDirection('turun')}
+                className={`min-h-[34px] px-3 rounded-md font-bold inline-flex items-center gap-1 cursor-pointer ${
+                  climbDirection === 'turun'
+                    ? 'bg-sky-400 text-slate-950'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <ArrowDownRight className="w-3.5 h-3.5" />
+                Mode Turun
+              </button>
+            </div>
+          </div>
+
+          {/* Mode Hemat Baterai Toggle */}
+          <button
+            type="button"
+            data-testid="battery-saver-toggle"
+            aria-pressed={batterySaverMode}
+            onClick={onToggleBatterySaver}
+            className={`rounded-xl border p-2.5 flex items-center justify-between gap-2 text-left cursor-pointer ${
+              batterySaverMode
+                ? 'border-amber-400/60 bg-amber-500/15 text-amber-100'
+                : 'border-slate-800 bg-[#121A24] text-slate-200 hover:bg-slate-800/70'
+            }`}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <BatteryCharging
+                className={`w-4 h-4 shrink-0 ${
+                  batterySaverMode ? 'text-amber-400' : 'text-slate-400'
+                }`}
+              />
+              <div className="min-w-0">
+                <p className="text-xs font-bold truncate">
+                  Mode Hemat Baterai {batterySaverMode ? 'AKTIF' : 'Nonaktif'}
+                </p>
+                <p className="text-[10.5px] text-slate-400 truncate">
+                  {batterySaverMode
+                    ? 'GPS tiap 20 dtk (30 dtk layar mati) · Animasi mati'
+                    : 'Polling GPS 1 dtk · Ketuk untuk hemat daya'}
+                </p>
+              </div>
+            </div>
+            <span
+              className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-bold shrink-0 ${
+                batterySaverMode ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-400'
+              }`}
+            >
+              {batterySaverMode ? 'ON' : 'OFF'}
+            </span>
+          </button>
+        </div>
+
+        {/* High-Visibility On-Track / Off-Track Status + Haptic/Beep Alarm Banner */}
         {hasCoords && trailPosition.isOffTrack ? (
           <div
             role="alert"
-            className="rounded-2xl border-2 border-red-500 bg-red-950/70 p-4 flex items-start gap-3"
+            data-testid="focus-offtrack-alert"
+            className="rounded-2xl border-2 border-red-500 bg-red-950/75 p-4 space-y-3"
           >
-            <AlertTriangle className="w-6 h-6 text-red-400 shrink-0 mt-0.5" />
-            <div>
-              <p className="text-base font-bold text-red-200">
-                PERINGATAN: KELUAR JALUR {trailPosition.deviationMeters} METER
-              </p>
-              <p className="text-sm text-red-100 mt-1">
-                Kembali ke arah{' '}
-                <strong className="font-mono">
-                  {trailPosition.compassToTrail} ({trailPosition.bearingToTrailDeg}°)
-                </strong>{' '}
-                untuk kembali ke koridor resmi {mountain.mainRoute}.
-              </p>
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="w-6 h-6 text-red-400 shrink-0 mt-0.5" />
+                <div>
+                  <p className="text-base font-bold text-red-200">
+                    {offTrackAlarm.alarmActive
+                      ? `ALARM GETAR & BIP AKTIF · KELUAR JALUR ${trailPosition.deviationMeters}M`
+                      : `KELUAR JALUR ${trailPosition.deviationMeters} METER`}
+                  </p>
+                  <p className="text-sm text-red-100 mt-1">
+                    Kembali ke arah{' '}
+                    <strong className="font-mono">
+                      {trailPosition.compassToTrail} ({trailPosition.bearingToTrailDeg}°)
+                    </strong>{' '}
+                    untuk masuk kembali ke {mountain.mainRoute}.
+                  </p>
+                  <p className="text-xs font-mono text-red-300 mt-1">
+                    {offTrackAlarm.alarmActive
+                      ? `Durasi di luar jalur: ${Math.round(offTrackAlarm.elapsedSec)} dtk · Getar & bip berulang tiap 15 dtk`
+                      : `Alarm getar & bip otomatis aktif dalam ${offTrackAlarm.secondsUntilAlarm} dtk`}
+                  </p>
+                </div>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={onToggleMuteOffTrackAlarm}
+                className="min-h-[36px] px-3 rounded-lg bg-red-900/90 hover:bg-red-800 border border-red-400/40 text-xs font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                {offTrackAlarm.isMuted ? (
+                  <>
+                    <Bell className="w-3.5 h-3.5" /> Aktifkan Suara &amp; Getar
+                  </>
+                ) : (
+                  <>
+                    <BellOff className="w-3.5 h-3.5" /> Bisukan Alarm
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={onTestOffTrackAlarm}
+                className="min-h-[36px] px-3 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold text-red-100 cursor-pointer"
+              >
+                Bunyikan Ulang Alarm
+              </button>
             </div>
           </div>
         ) : (
@@ -368,102 +581,26 @@ export const ActiveClimbCockpitModal: React.FC<ActiveClimbCockpitModalProps> = (
               <CheckCircle2 className="w-5 h-5 shrink-0" />
               {hasCoords ? 'Berada di Jalur Resmi' : 'Siap Mulai Pelacakan'}
             </span>
-            <span className="font-mono tabular-nums text-xs sm:text-sm text-emerald-200">
-              {hasCoords
-                ? `Deviasi ±${trailPosition.deviationMeters}m · Progres ${progressPct}%`
-                : `Start ${mountain.posts[0].name} (${mountain.posts[0].elevationM} mdpl)`}
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="font-mono tabular-nums text-xs sm:text-sm text-emerald-200">
+                {hasCoords
+                  ? `Deviasi ±${trailPosition.deviationMeters}m · ${progressPct}%`
+                  : `Alarm >60m/30dtk Siap`}
+              </span>
+              <button
+                type="button"
+                onClick={onTestOffTrackAlarm}
+                data-testid="test-offtrack-alarm-btn"
+                title="Uji getar & bip peringatan keluar jalur"
+                className="px-2 py-1 rounded-md border border-emerald-500/40 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/15 cursor-pointer"
+              >
+                Tes Alarm
+              </button>
+            </div>
           </div>
         )}
 
-        {/* Primary Extra-Large Readability Metrics (Elevation + Next Pos Target) */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div className="rounded-2xl border border-slate-800 bg-[#121A24] p-5 space-y-3">
-            <div className="flex items-center justify-between text-xs text-slate-400">
-              <span className="inline-flex items-center gap-1.5 font-medium">
-                <Mountain className="w-4 h-4 text-emerald-400" />
-                Elevasi Saat Ini
-              </span>
-              <span className="font-mono text-emerald-400 font-semibold">{progressPct}% ke Puncak</span>
-            </div>
-            <p className="text-4xl sm:text-5xl font-mono font-bold tabular-nums text-white tracking-tight">
-              {Math.round(hikerElevationM).toLocaleString('id-ID')}
-              <span className="text-lg font-normal text-slate-400 ml-1.5">mdpl</span>
-            </p>
-            <div className="h-2.5 rounded-full bg-slate-800 overflow-hidden">
-              <div
-                className="h-full bg-emerald-400 rounded-full transition-all duration-500"
-                style={{ width: `${Math.max(hasCoords ? 5 : 0, progressPct)}%` }}
-              />
-            </div>
-            <div className="flex items-center justify-between text-xs font-mono tabular-nums text-slate-300">
-              <span>
-                Sisa elevasi:{' '}
-                <strong className="text-amber-300">
-                  +{snapshot.remainingElevationToSummitM.toLocaleString('id-ID')} m
-                </strong>
-              </span>
-              <span>
-                Sisa jarak: <strong className="text-white">{snapshot.remainingKmToSummit} km</strong>
-              </span>
-            </div>
-          </div>
-
-          <div className="rounded-2xl border border-slate-800 bg-[#121A24] p-5 flex flex-col justify-between gap-3">
-            <div className="flex items-center justify-between text-xs text-slate-400">
-              <span className="inline-flex items-center gap-1.5 font-medium">
-                <Navigation className="w-4 h-4 text-sky-400" />
-                Target Pos Berikutnya
-              </span>
-              {trailPosition.compassToNextPost && (
-                <span className="font-mono text-sky-300 font-semibold">
-                  {trailPosition.compassToNextPost} {trailPosition.bearingToNextPostDeg}°
-                </span>
-              )}
-            </div>
-
-            {trailPosition.nextPost ? (
-              <>
-                <div>
-                  <p className="text-2xl sm:text-3xl font-bold text-white leading-tight">
-                    {trailPosition.nextPost.name}
-                  </p>
-                  <p className="text-xs text-slate-400 mt-1">
-                    {trailPosition.nextPost.elevationM.toLocaleString('id-ID')} mdpl ·{' '}
-                    {trailPosition.nextPost.terrainNote}
-                  </p>
-                </div>
-                <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-800 font-mono tabular-nums">
-                  <div>
-                    <span className="text-[11px] font-sans text-slate-400 block">Jarak ke Pos</span>
-                    <span className="text-xl font-bold text-sky-300">
-                      {trailPosition.distanceToNextKm?.toFixed(2) ?? '0.00'} km
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-[11px] font-sans text-slate-400 block">Estimasi Tiba</span>
-                    <span className="text-xl font-bold text-white">
-                      {snapshot.etaMinutesToNextPost !== null
-                        ? `~${formatDurationCompact(snapshot.etaMinutesToNextPost)}`
-                        : '—'}
-                    </span>
-                  </div>
-                </div>
-              </>
-            ) : (
-              <div className="py-3">
-                <p className="text-2xl font-bold text-amber-300">
-                  Anda berada di {snapshot.summitPost.name}
-                </p>
-                <p className="text-xs text-slate-300 mt-1">
-                  Simpan jejak pendakian Anda ke Riwayat sebelum mulai turun kembali ke basecamp.
-                </p>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Embedded Live Map (Online Google Maps & Offline Topo with Live GPS Position) */}
+        {/* Embedded Live Map (OpenTopoMap, Esri Satellite, or Local GeoJSON Offline Topo) */}
         <section
           data-testid="focus-live-map-section"
           className="rounded-2xl border border-slate-800 bg-[#121A24] p-3.5 sm:p-4 space-y-3"
@@ -473,13 +610,19 @@ export const ActiveClimbCockpitModal: React.FC<ActiveClimbCockpitModalProps> = (
               <Layers className="w-4 h-4 text-emerald-400 shrink-0" />
               <div className="min-w-0">
                 <h3 className="text-sm font-semibold text-white truncate">
-                  Peta &amp; Posisi Live ({isOfflineMode || mapEngine === 'offline-topo' ? 'Topo Offline' : mapEngine === 'google-satellite' ? 'Satelit Online' : 'Medan Online'})
+                  Peta &amp; Posisi Live (
+                  {isOfflineMode || mapEngine === 'offline-topo'
+                    ? 'Topo Offline GeoJSON'
+                    : mapEngine === 'esri-satellite'
+                    ? 'Satelit Esri'
+                    : 'Medan OpenTopoMap'}
+                  )
                 </h3>
                 <p className="text-[11px] font-mono tabular-nums text-slate-400 truncate flex items-center gap-1">
                   <MapPin className="w-3 h-3 text-sky-400 shrink-0" />
-                  {(hikerCoords ?? mountain.posts[0].coordinates).lat.toFixed(5)},{' '}
-                  {(hikerCoords ?? mountain.posts[0].coordinates).lng.toFixed(5)}
-                  {hikerCoords ? ' · Posisi Live Aktif' : ' · Titik Awal Basecamp'}
+                  {(hikerCoords ?? mountain.posts[0].coordinates).lat.toFixed(4)},{' '}
+                  {(hikerCoords ?? mountain.posts[0].coordinates).lng.toFixed(4)}
+                  {hikerCoords ? ' · Live GPS' : ' · Basecamp'}
                 </p>
               </div>
             </div>
@@ -488,39 +631,40 @@ export const ActiveClimbCockpitModal: React.FC<ActiveClimbCockpitModalProps> = (
               <div
                 role="group"
                 aria-label="Pilih peta pada Mode Fokus"
-                className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-[#090E14] border border-slate-800 text-[11px]"
+                className="grid grid-cols-3 sm:inline-flex items-center gap-1 p-1 rounded-lg bg-[#090E14] border border-slate-800 text-[11px] w-full sm:w-auto"
               >
                 <button
                   type="button"
-                  disabled={isOfflineMode}
-                  onClick={() => onChangeMapEngine('google-terrain')}
-                  className={`min-h-[32px] px-2.5 rounded-md font-semibold transition-colors ${
-                    !isOfflineMode && mapEngine === 'google-terrain'
-                      ? 'bg-slate-700 text-white'
-                      : 'text-slate-400 hover:text-white disabled:opacity-35'
+                  aria-pressed={!isOfflineMode && mapEngine === 'osm-terrain'}
+                  onClick={() => onChangeMapEngine('osm-terrain')}
+                  className={`min-h-[38px] sm:min-h-[34px] px-2.5 rounded-md font-semibold touch-manipulation cursor-pointer ${
+                    !isOfflineMode && mapEngine === 'osm-terrain'
+                      ? 'bg-emerald-600 text-white shadow-sm'
+                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                   }`}
                 >
                   Medan
                 </button>
                 <button
                   type="button"
-                  disabled={isOfflineMode}
-                  onClick={() => onChangeMapEngine('google-satellite')}
-                  className={`min-h-[32px] px-2.5 rounded-md font-semibold transition-colors ${
-                    !isOfflineMode && mapEngine === 'google-satellite'
-                      ? 'bg-slate-700 text-white'
-                      : 'text-slate-400 hover:text-white disabled:opacity-35'
+                  aria-pressed={!isOfflineMode && mapEngine === 'esri-satellite'}
+                  onClick={() => onChangeMapEngine('esri-satellite')}
+                  className={`min-h-[38px] sm:min-h-[34px] px-2.5 rounded-md font-semibold touch-manipulation cursor-pointer ${
+                    !isOfflineMode && mapEngine === 'esri-satellite'
+                      ? 'bg-emerald-600 text-white shadow-sm'
+                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                   }`}
                 >
                   Satelit
                 </button>
                 <button
                   type="button"
+                  aria-pressed={isOfflineMode || mapEngine === 'offline-topo'}
                   onClick={() => onChangeMapEngine('offline-topo')}
-                  className={`min-h-[32px] px-2.5 rounded-md font-semibold transition-colors ${
+                  className={`min-h-[38px] sm:min-h-[34px] px-2.5 rounded-md font-semibold touch-manipulation cursor-pointer ${
                     isOfflineMode || mapEngine === 'offline-topo'
-                      ? 'bg-emerald-600 text-white'
-                      : 'text-slate-400 hover:text-white'
+                      ? 'bg-emerald-600 text-white shadow-sm'
+                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                   }`}
                 >
                   Topo Offline
@@ -530,7 +674,7 @@ export const ActiveClimbCockpitModal: React.FC<ActiveClimbCockpitModalProps> = (
               <button
                 type="button"
                 onClick={onToggleOfflineMode}
-                className={`min-h-[34px] px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-colors ${
+                className={`min-h-[38px] sm:min-h-[36px] px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap touch-manipulation cursor-pointer ${
                   isOfflineMode
                     ? 'border-amber-500/50 bg-amber-500/15 text-amber-300'
                     : 'border-slate-700 bg-slate-800/80 text-slate-200 hover:bg-slate-700'
@@ -558,9 +702,124 @@ export const ActiveClimbCockpitModal: React.FC<ActiveClimbCockpitModalProps> = (
             isTracking={isTracking}
             trailPosition={trailPosition}
             hikerHeadingDeg={hikerHeadingDeg}
+            trailRoute={trailRoute}
+            customGpxRoute={customGpxRoute}
+            storedGeoJson={storedGeoJson}
+            trailLoading={trailLoading}
+            batterySaver={batterySaverMode}
             compact={true}
           />
         </section>
+
+        {/* Primary Extra-Large Readability Metrics (Elevation + Next Pos Target) */}
+        <div
+          data-testid="focus-primary-metrics"
+          className="grid grid-cols-1 sm:grid-cols-2 gap-4"
+        >
+          <div className="rounded-2xl border border-slate-800 bg-[#121A24] p-5 space-y-3">
+            <div className="flex items-center justify-between text-xs text-slate-400">
+              <span className="inline-flex items-center gap-1.5 font-medium">
+                <Mountain className="w-4 h-4 text-emerald-400" />
+                Elevasi Saat Ini
+              </span>
+              <span className="font-mono text-emerald-400 font-semibold">
+                {progressPct}% ke {snapshot.destinationLabel}
+              </span>
+            </div>
+            <p className="text-4xl sm:text-5xl font-mono font-bold tabular-nums text-white tracking-tight">
+              {Math.round(hikerElevationM).toLocaleString('id-ID')}
+              <span className="text-lg font-normal text-slate-400 ml-1.5">mdpl</span>
+            </p>
+            <div className="h-2.5 rounded-full bg-slate-800 overflow-hidden">
+              <div
+                className={`h-full rounded-full ${
+                  isDescent ? 'bg-sky-400' : 'bg-emerald-400'
+                } ${batterySaverMode ? '' : 'transition-all duration-500'}`}
+                style={{ width: `${Math.max(hasCoords ? 5 : 0, progressPct)}%` }}
+              />
+            </div>
+            <div className="flex items-center justify-between text-xs font-mono tabular-nums text-slate-300">
+              <span>
+                {isDescent ? 'Sisa turun:' : 'Sisa naik:'}{' '}
+                <strong className={isDescent ? 'text-sky-300' : 'text-amber-300'}>
+                  {isDescent ? '-' : '+'}
+                  {snapshot.remainingElevationToTargetM.toLocaleString('id-ID')} m
+                </strong>
+              </span>
+              <span>
+                Sisa jarak:{' '}
+                <strong className="text-white">{snapshot.remainingKmToTarget} km</strong>
+              </span>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-slate-800 bg-[#121A24] p-5 flex flex-col justify-between gap-3">
+            <div className="flex items-center justify-between text-xs text-slate-400">
+              <span className="inline-flex items-center gap-1.5 font-medium">
+                <Navigation className="w-4 h-4 text-sky-400" />
+                {isDescent ? 'Pos Berikutnya (Turun)' : 'Target Pos Berikutnya'}
+              </span>
+              {trailPosition.compassToNextPost && (
+                <span className="font-mono text-sky-300 font-semibold">
+                  {trailPosition.compassToNextPost} {trailPosition.bearingToNextPostDeg}°
+                </span>
+              )}
+            </div>
+
+            {trailPosition.nextPost ? (
+              <>
+                <div>
+                  <p
+                    data-testid="focus-next-post-name"
+                    className="text-2xl sm:text-3xl font-bold text-white leading-tight"
+                  >
+                    {trailPosition.nextPost.name}
+                  </p>
+                  <p className="text-xs text-slate-400 mt-1">
+                    {trailPosition.nextPost.elevationM.toLocaleString('id-ID')} mdpl ·{' '}
+                    {trailPosition.nextPost.terrainNote}
+                  </p>
+                </div>
+                <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-800 font-mono tabular-nums">
+                  <div>
+                    <span className="text-[11px] font-sans text-slate-400 block">Jarak ke Pos</span>
+                    <span className="text-xl font-bold text-sky-300">
+                      {trailPosition.distanceToNextKm?.toFixed(2) ?? '0.00'} km
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[11px] font-sans text-slate-400 block">Estimasi Tiba</span>
+                    <span className="text-xl font-bold text-white">
+                      {snapshot.etaMinutesToNextPost !== null
+                        ? `~${formatDurationCompact(snapshot.etaMinutesToNextPost)}`
+                        : '—'}
+                    </span>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div className="py-3 space-y-2">
+                <p className="text-2xl font-bold text-amber-300">
+                  Anda berada di {snapshot.targetPost.name}
+                </p>
+                {!isDescent ? (
+                  <button
+                    type="button"
+                    onClick={() => onChangeClimbDirection('turun')}
+                    className="px-3.5 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <ArrowDownRight className="w-4 h-4" />
+                    Beralih ke Mode Turun ke Basecamp
+                  </button>
+                ) : (
+                  <p className="text-xs text-slate-300">
+                    Pendakian selesai! Simpan jejak Anda ke Riwayat Pendakian.
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
 
         {/* Critical Field Checkpoints Ahead: Water, Camp, Summit Weather */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
@@ -572,7 +831,9 @@ export const ActiveClimbCockpitModal: React.FC<ActiveClimbCockpitModalProps> = (
             {snapshot.nextWaterPost ? (
               <p className="text-sm font-semibold text-white">
                 {snapshot.nextWaterPost.post.name}{' '}
-                <span className="font-mono text-sky-300">({snapshot.nextWaterPost.distanceKm} km)</span>
+                <span className="font-mono text-sky-300">
+                  ({snapshot.nextWaterPost.distanceKm} km)
+                </span>
               </p>
             ) : (
               <p className="text-sm font-semibold text-amber-300">
@@ -584,7 +845,7 @@ export const ActiveClimbCockpitModal: React.FC<ActiveClimbCockpitModalProps> = (
           <div className="rounded-xl border border-slate-800 bg-[#121A24] p-3.5 space-y-1">
             <span className="text-slate-400 inline-flex items-center gap-1.5">
               <Tent className="w-3.5 h-3.5 text-emerald-400" />
-              Area Camp Berikutnya
+              Area Camp Di Depan
             </span>
             {snapshot.nextCampPost ? (
               <p className="text-sm font-semibold text-white">
@@ -642,21 +903,23 @@ export const ActiveClimbCockpitModal: React.FC<ActiveClimbCockpitModalProps> = (
           </div>
           <div className="rounded-xl border border-slate-800 bg-[#121A24] p-3.5">
             <dt className="text-[11px] font-sans text-slate-400">
-              {liveHeartRateBpm !== null ? 'Detak Jantung' : 'ETA ke Puncak'}
+              {liveHeartRateBpm !== null
+                ? 'Detak Jantung'
+                : `ETA ke ${snapshot.destinationLabel}`}
             </dt>
             <dd className="text-xl font-bold text-white mt-0.5">
               {liveHeartRateBpm !== null
                 ? `${liveHeartRateBpm} bpm`
-                : `~${formatDurationCompact(snapshot.etaMinutesToSummit)}`}
+                : `~${formatDurationCompact(snapshot.etaMinutesToTarget)}`}
             </dd>
           </div>
         </dl>
 
-        {/* Pos-by-Pos Trail Stepper */}
+        {/* Pos-by-Pos Trail Stepper (Automatically reversed in Mode Turun) */}
         <div className="rounded-2xl border border-slate-800 bg-[#121A24] p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-sm font-semibold text-white">
-              Tahapan Pos · {mountain.mainRoute}
+              Urutan Pos ({isDescent ? 'Puncak → Basecamp' : 'Basecamp → Puncak'})
             </h3>
             <span className="text-xs font-mono text-slate-400 tabular-nums">
               {snapshot.passedPostIds.length} / {mountain.posts.length} Pos dilewati
@@ -664,7 +927,7 @@ export const ActiveClimbCockpitModal: React.FC<ActiveClimbCockpitModalProps> = (
           </div>
 
           <ol className="space-y-2 max-h-60 overflow-y-auto pr-1">
-            {mountain.posts.map((post, idx) => {
+            {snapshot.orderedPosts.map((post) => {
               const isPassed = snapshot.passedPostIds.includes(post.id);
               const isNext = trailPosition.nextPost?.id === post.id;
 
@@ -689,7 +952,7 @@ export const ActiveClimbCockpitModal: React.FC<ActiveClimbCockpitModalProps> = (
                           : 'bg-slate-800 text-slate-300'
                       }`}
                     >
-                      {isPassed ? '✓' : post.isSummit ? '▲' : idx}
+                      {isPassed ? '✓' : post.isSummit ? '▲' : post.order}
                     </span>
                     <div className="min-w-0">
                       <p className="font-semibold text-sm truncate text-white">
@@ -727,7 +990,7 @@ export const ActiveClimbCockpitModal: React.FC<ActiveClimbCockpitModalProps> = (
               <button
                 type="button"
                 onClick={() => onChangeTrackingSource('gps')}
-                className={`px-3 py-1.5 rounded-lg font-semibold transition-colors ${
+                className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer ${
                   trackingSource === 'gps'
                     ? 'bg-emerald-500 text-slate-950'
                     : 'text-slate-400 hover:text-white'
@@ -738,7 +1001,7 @@ export const ActiveClimbCockpitModal: React.FC<ActiveClimbCockpitModalProps> = (
               <button
                 type="button"
                 onClick={() => onChangeTrackingSource('simulasi')}
-                className={`px-3 py-1.5 rounded-lg font-semibold transition-colors ${
+                className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer ${
                   trackingSource === 'simulasi'
                     ? 'bg-emerald-500 text-slate-950'
                     : 'text-slate-400 hover:text-white'
@@ -754,7 +1017,7 @@ export const ActiveClimbCockpitModal: React.FC<ActiveClimbCockpitModalProps> = (
               <button
                 type="button"
                 onClick={onPause}
-                className="min-h-[48px] px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-sm font-bold inline-flex items-center justify-center gap-2"
+                className="min-h-[48px] px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Pause className="w-4 h-4" />
                 Jeda
@@ -763,7 +1026,7 @@ export const ActiveClimbCockpitModal: React.FC<ActiveClimbCockpitModalProps> = (
               <button
                 type="button"
                 onClick={onStartOrResume}
-                className="min-h-[48px] px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-sm font-bold inline-flex items-center justify-center gap-2"
+                className="min-h-[48px] px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Play className="w-4 h-4" />
                 {elapsedSeconds > 0 ? 'Lanjutkan' : 'Mulai'}
@@ -776,7 +1039,7 @@ export const ActiveClimbCockpitModal: React.FC<ActiveClimbCockpitModalProps> = (
                 onOpenMap();
                 onClose();
               }}
-              className="min-h-[48px] px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2"
+              className="min-h-[48px] px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
             >
               <Compass className="w-4 h-4 text-sky-400" />
               Lihat Peta
@@ -789,7 +1052,7 @@ export const ActiveClimbCockpitModal: React.FC<ActiveClimbCockpitModalProps> = (
                 onSaveTrack();
                 onClose();
               }}
-              className="min-h-[48px] px-4 rounded-xl border border-slate-700 hover:bg-slate-800 disabled:opacity-40 text-white text-sm font-semibold inline-flex items-center justify-center gap-2"
+              className="min-h-[48px] px-4 rounded-xl border border-slate-700 hover:bg-slate-800 disabled:opacity-40 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
             >
               <Save className="w-4 h-4 text-emerald-400" />
               Simpan
@@ -801,7 +1064,7 @@ export const ActiveClimbCockpitModal: React.FC<ActiveClimbCockpitModalProps> = (
                 onClose();
                 onOpenSos();
               }}
-              className="min-h-[48px] px-4 rounded-xl bg-red-600 hover:bg-red-500 text-white text-sm font-bold inline-flex items-center justify-center gap-2"
+              className="min-h-[48px] px-4 rounded-xl bg-red-600 hover:bg-red-500 text-white text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
             >
               <ShieldAlert className="w-4 h-4" />
               SOS

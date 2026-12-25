@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { Bluetooth, BluetoothOff, FileDown, Heart, Upload, Watch } from 'lucide-react';
-import { MountainInfo, SavedTrackSession } from '../types/hiking';
+import { MountainInfo, ResolvedTrailRoute, SavedTrackSession } from '../types/hiking';
 import {
   classifyHeartRateZone,
   connectGarminHeartRate,
@@ -9,7 +9,7 @@ import {
 } from '../utils/bluetoothHr';
 import {
   generateOfficialRouteGpx,
-  matchMountainByCoordinates,
+  matchMountainAndBasecampByGpx,
   parseGpxXml,
 } from '../utils/garminGpx';
 
@@ -20,6 +20,7 @@ interface GarminSyncCardProps {
   hrDeviceName: string | null;
   onUpdateHeartRate: (bpm: number | null, deviceName: string | null) => void;
   onImportGpxSession: (session: SavedTrackSession, openOnMap: boolean) => void;
+  trailRoute?: ResolvedTrailRoute | null;
 }
 
 export const GarminSyncCard: React.FC<GarminSyncCardProps> = ({
@@ -29,6 +30,7 @@ export const GarminSyncCard: React.FC<GarminSyncCardProps> = ({
   hrDeviceName,
   onUpdateHeartRate,
   onImportGpxSession,
+  trailRoute = null,
 }) => {
   const [statusMessage, setStatusMessage] = useState<{
     type: 'info' | 'success' | 'error';
@@ -39,13 +41,16 @@ export const GarminSyncCard: React.FC<GarminSyncCardProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const handleDownloadOfficialGpx = () => {
-    const xml = generateOfficialRouteGpx(mountain);
+    const xml = generateOfficialRouteGpx(
+      mountain,
+      trailRoute && trailRoute.coordinates.length >= 4 ? trailRoute.coordinates : null
+    );
     const blob = new Blob([xml], { type: 'application/gpx+xml' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     const routeSlug = (mountain.activeBasecamp?.id || mountain.id).replace(/[^a-z0-9-]/gi, '-');
     a.href = url;
-    a.download = `nusapuncak-garmin-${routeSlug}.gpx`;
+    a.download = `mountblanc-garmin-${routeSlug}.gpx`;
     a.click();
     URL.revokeObjectURL(url);
     setStatusMessage({
@@ -62,31 +67,37 @@ export const GarminSyncCard: React.FC<GarminSyncCardProps> = ({
     try {
       const xmlText = await file.text();
       const parsed = parseGpxXml(xmlText);
-      const matched = matchMountainByCoordinates(parsed.points[0], allMountains);
+      const matched = matchMountainAndBasecampByGpx(parsed.points, allMountains);
 
       const session: SavedTrackSession = {
         id: `gpx-${Date.now()}`,
-        mountainId: matched?.id ?? mountain.id,
-        mountainName: matched?.name ?? parsed.name,
+        mountainId: matched?.mountain.id ?? 'custom-gpx',
+        basecampId: matched?.basecamp.id,
+        mountainName: matched?.mountain.name ?? parsed.name,
         routeName: matched
-          ? `${matched.mainRoute} (Impor Garmin GPX)`
-          : `${file.name.replace(/\.gpx$/i, '')} · GPX`,
+          ? `${matched.basecamp.routeLabel} (GPX: ${file.name.replace(/\.gpx$/i, '')})`
+          : `${file.name.replace(/\.gpx$/i, '')} · GPX Kustom`,
         startedAt: parsed.startedAt,
         durationSec: parsed.durationSec,
         distanceKm: parsed.distanceKm,
         elevationGainM: parsed.elevationGainM,
         maxElevationM: parsed.maxElevationM,
         points: parsed.points,
+        waypoints: parsed.waypoints,
         source: 'garmin-gpx',
-        summitReached: matched ? parsed.maxElevationM >= matched.elevationM - 150 : true,
+        summitReached: matched
+          ? parsed.maxElevationM >= matched.mountain.elevationM - 150
+          : true,
         avgHeartRateBpm: parsed.avgHeartRateBpm,
-        notes: `Diimpor dari ${file.name} (${parsed.points.length} titik GPS).`,
+        notes: `Diimpor dari ${file.name} (${parsed.points.length} titik GPS${
+          parsed.waypoints.length > 0 ? `, ${parsed.waypoints.length} waypoint` : ''
+        }).`,
       };
 
       onImportGpxSession(session, true);
       setStatusMessage({
         type: 'success',
-        text: `GPX "${file.name}" dimuat ke peta & disimpan ke Riwayat (${parsed.distanceKm} km, +${parsed.elevationGainM}m).`,
+        text: `GPX "${file.name}" dipasang tepat di peta (${parsed.distanceKm} km, +${parsed.elevationGainM}m, ${parsed.points.length} titik).`,
       });
     } catch (err) {
       setStatusMessage({

@@ -1,20 +1,41 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Compass, LocateFixed, Minus, Plus, RotateCcw } from 'lucide-react';
-import { Coordinates, HikingPost, MountainInfo, TrackPoint } from '../types/hiking';
-import { TrailPositionStatus } from '../utils/hikingMath';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, ChevronUp, Compass, LocateFixed, Minus, Plus, RotateCcw, X } from 'lucide-react';
+import {
+  Coordinates,
+  GeoJsonContourFeature,
+  GeoJsonFeatureCollection,
+  HikingPost,
+  MountainInfo,
+  ResolvedTrailRoute,
+  TrackPoint,
+} from '../types/hiking';
+import {
+  alignPostsToTrail,
+  buildRealisticTrailPath,
+  TrailPositionStatus,
+} from '../utils/hikingMath';
+import { buildLocalTopoGeoJson } from '../utils/offlineGeoJson';
 
 interface OfflineTopoMapProps {
   mountain: MountainInfo;
   selectedPostId: string | null;
-  onSelectPost: (post: HikingPost) => void;
+  onSelectPost: (post: HikingPost | null) => void;
   hikerCoords: Coordinates | null;
   recordedPoints: TrackPoint[];
   isDark: boolean;
   isTracking: boolean;
   trailPosition: TrailPositionStatus;
   hikerHeadingDeg: number | null;
+  trailRoute?: ResolvedTrailRoute | null;
+  customGpxRoute?: ResolvedTrailRoute | null;
+  storedGeoJson?: GeoJsonFeatureCollection | null;
+  trailLoading?: boolean;
+  batterySaver?: boolean;
   compact?: boolean;
 }
+
+const MIN_ZOOM = 0.75;
+const MAX_ZOOM = 6.0;
 
 export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
   mountain,
@@ -26,33 +47,113 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
   isTracking,
   trailPosition,
   hikerHeadingDeg,
+  trailRoute = null,
+  customGpxRoute = null,
+  storedGeoJson = null,
+  trailLoading = false,
+  batterySaver = false,
   compact = false,
 }) => {
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [autoFollow, setAutoFollow] = useState(false);
   const [dragging, setDragging] = useState(false);
-  const [dragOrigin, setDragOrigin] = useState({ x: 0, y: 0 });
+  const [sheetPostId, setSheetPostId] = useState<string | null>(selectedPostId);
+  const [sheetExpanded, setSheetExpanded] = useState(false);
+
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const dragOriginRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const pinchStartRef = useRef<{ dist: number; zoom: number } | null>(null);
+  const lastTapTimeRef = useRef<number>(0);
 
   const width = 920;
   const height = 560;
   const pad = 74;
 
+  const hasCustomGpx = Boolean(customGpxRoute && customGpxRoute.coordinates.length >= 2);
+  const realTrailCoords =
+    trailRoute && trailRoute.coordinates.length >= 4 ? trailRoute.coordinates : null;
+  const isRealTrail = Boolean(realTrailCoords);
+  const basecampId = mountain.activeBasecamp?.id ?? mountain.basecamps[0]?.id ?? 'default';
+
+  const alignedPosts = useMemo(
+    () => alignPostsToTrail(mountain.posts, realTrailCoords),
+    [mountain.posts, realTrailCoords]
+  );
+
+  const trailVertices = useMemo(
+    () => buildRealisticTrailPath(alignedPosts, realTrailCoords),
+    [alignedPosts, realTrailCoords]
+  );
+
+  // Use stored local GeoJSON contour pack when available, otherwise compute deterministic Marching Squares GeoJSON locally
+  const hasStoredGeoJson = Boolean(
+    storedGeoJson &&
+      storedGeoJson.properties.mountainId === mountain.id &&
+      storedGeoJson.properties.basecampId === basecampId &&
+      storedGeoJson.features.some((f) => f.properties.kind === 'contour')
+  );
+
+  const topoGeoJson = useMemo<GeoJsonFeatureCollection>(() => {
+    if (hasStoredGeoJson && storedGeoJson) {
+      return storedGeoJson;
+    }
+    return buildLocalTopoGeoJson({
+      mountain,
+      basecampId,
+      alignedPosts,
+      trailCoords: trailVertices,
+      trailSource: isRealTrail ? (trailRoute?.source ?? 'osm-foot') : 'direct-guide',
+      trailDistanceKm: trailRoute?.distanceKm ?? Number((mountain.totalDistanceRoundTripKm / 2).toFixed(2)),
+    });
+  }, [
+    hasStoredGeoJson,
+    storedGeoJson,
+    mountain,
+    basecampId,
+    alignedPosts,
+    trailVertices,
+    isRealTrail,
+    trailRoute?.source,
+    trailRoute?.distanceKm,
+  ]);
+
+  const contourFeatures = useMemo<GeoJsonContourFeature[]>(
+    () =>
+      topoGeoJson.features.filter(
+        (f): f is GeoJsonContourFeature => f.properties.kind === 'contour'
+      ),
+    [topoGeoJson]
+  );
+
+  const clampPan = (x: number, y: number, z: number) => {
+    const maxPanX = Math.max(320, (width * z) / 2);
+    const maxPanY = Math.max(240, (height * z) / 2);
+    return {
+      x: Math.max(-maxPanX, Math.min(maxPanX, x)),
+      y: Math.max(-maxPanY, Math.min(maxPanY, y)),
+    };
+  };
+
   const projection = useMemo(() => {
-    const lats = mountain.posts.map((p) => p.coordinates.lat);
-    const lngs = mountain.posts.map((p) => p.coordinates.lng);
+    const allCoords: Coordinates[] = hasCustomGpx && customGpxRoute
+      ? [...customGpxRoute.coordinates]
+      : [...alignedPosts.map((p) => p.coordinates), ...(realTrailCoords ?? [])];
+
+    const lats = allCoords.map((c) => c.lat);
+    const lngs = allCoords.map((c) => c.lng);
     const minLat = Math.min(...lats);
     const maxLat = Math.max(...lats);
     const minLng = Math.min(...lngs);
     const maxLng = Math.max(...lngs);
 
-    const latSpan = Math.max(0.015, maxLat - minLat);
-    const lngSpan = Math.max(0.015, maxLng - minLng);
+    const latSpan = Math.max(0.012, maxLat - minLat);
+    const lngSpan = Math.max(0.012, maxLng - minLng);
 
-    const paddedMinLat = minLat - latSpan * 0.28;
-    const paddedMaxLat = maxLat + latSpan * 0.28;
-    const paddedMinLng = minLng - lngSpan * 0.35;
-    const paddedMaxLng = maxLng + lngSpan * 0.35;
+    const paddedMinLat = minLat - latSpan * 0.24;
+    const paddedMaxLat = maxLat + latSpan * 0.24;
+    const paddedMinLng = minLng - lngSpan * 0.3;
+    const paddedMaxLng = maxLng + lngSpan * 0.3;
 
     const toXY = (c: Coordinates) => {
       const x =
@@ -65,50 +166,49 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
       return { x, y };
     };
 
-    const summitPost =
-      mountain.posts.find((p) => p.isSummit) || mountain.posts[mountain.posts.length - 1];
-    const summitXY = toXY(summitPost.coordinates);
-
-    // Deterministic organic topographic contour rings centered around the summit ridge
-    const contours = Array.from({ length: 11 }, (_, idx) => {
-      const ring = idx + 1;
-      const rx = 38 + ring * 44;
-      const ry = 28 + ring * 34;
-      const elev = Math.max(
-        mountain.posts[0].elevationM - 200,
-        mountain.elevationM - ring * 150
-      );
-      const points: string[] = [];
-      const steps = 48;
-      for (let s = 0; s < steps; s++) {
-        const angle = (s / steps) * Math.PI * 2;
-        const wobble =
-          1 +
-          0.09 * Math.sin(angle * 3 + ring * 0.7) +
-          0.06 * Math.cos(angle * 5 - ring * 0.4);
-        const px = summitXY.x + Math.cos(angle) * rx * wobble;
-        const py = summitXY.y + Math.sin(angle) * ry * wobble;
-        points.push(`${s === 0 ? 'M' : 'L'} ${px.toFixed(1)} ${py.toFixed(1)}`);
-      }
-      points.push('Z');
+    // Project real GeoJSON contour LineStrings from WGS84 [lng, lat] to SVG paths
+    const projectedContours = contourFeatures.map((feat) => {
+      const coords = feat.geometry.coordinates;
+      const d = coords
+        .map(([lng, lat], i) => {
+          const pt = toXY({ lat, lng });
+          return `${i === 0 ? 'M' : 'L'} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`;
+        })
+        .join(' ');
+      const midIdx = Math.floor(coords.length / 2);
+      const midPt = toXY({ lat: coords[midIdx][1], lng: coords[midIdx][0] });
       return {
-        path: points.join(' '),
-        elev,
-        isIndex: ring % 3 === 0,
-        labelX: summitXY.x + rx * 0.72,
-        labelY: summitXY.y - ry * 0.58,
+        path: d,
+        elev: feat.properties.elevationM,
+        isIndex: feat.properties.isIndex,
+        labelX: midPt.x,
+        labelY: midPt.y,
       };
     });
 
-    return { toXY, contours, paddedMinLat, paddedMaxLat, paddedMinLng, paddedMaxLng };
-  }, [mountain]);
+    return { toXY, contours: projectedContours };
+  }, [alignedPosts, realTrailCoords, hasCustomGpx, customGpxRoute, contourFeatures]);
 
-  const trailPointsStr = mountain.posts
-    .map((p) => {
-      const { x, y } = projection.toXY(p.coordinates);
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    })
-    .join(' ');
+  const trailPointsStr = useMemo(
+    () =>
+      trailVertices
+        .map((pt) => {
+          const { x, y } = projection.toXY(pt);
+          return `${x.toFixed(1)},${y.toFixed(1)}`;
+        })
+        .join(' '),
+    [trailVertices, projection]
+  );
+
+  const customGpxPointsStr = useMemo(() => {
+    if (!hasCustomGpx || !customGpxRoute) return '';
+    return customGpxRoute.coordinates
+      .map((pt) => {
+        const { x, y } = projection.toXY(pt);
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      })
+      .join(' ');
+  }, [hasCustomGpx, customGpxRoute, projection]);
 
   const recordedPointsStr = recordedPoints
     .map((pt) => {
@@ -125,43 +225,102 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
     Boolean(hikerXY && nearestTrailXY) &&
     (trailPosition.isOffTrack || trailPosition.deviationMeters > 35);
 
-  // Automatically enable GPS auto-follow when live tracking starts
   useEffect(() => {
-    if (isTracking) {
-      setAutoFollow(true);
-    }
+    if (isTracking) setAutoFollow(true);
   }, [isTracking]);
 
-  // Reset pan & zoom when switching mountain/basecamp
   useEffect(() => {
     setZoom(1);
     setPan({ x: 0, y: 0 });
-  }, [mountain.id, mountain.activeBasecamp?.id]);
+    setSheetPostId(null);
+    setSheetExpanded(false);
+  }, [mountain.id, mountain.activeBasecamp?.id, customGpxRoute?.routeKey]);
 
-  // Smoothly center viewport onto live GPS position when autoFollow is active
+  useEffect(() => {
+    if (selectedPostId && alignedPosts.some((p) => p.id === selectedPostId)) {
+      setSheetPostId(selectedPostId);
+    }
+  }, [selectedPostId, alignedPosts]);
+
   useEffect(() => {
     if (!autoFollow || !hikerXY) return;
-    const targetPanX = Math.max(-320, Math.min(320, (width / 2 - hikerXY.x) * zoom));
-    const targetPanY = Math.max(-240, Math.min(240, (height / 2 - hikerXY.y) * zoom));
-    setPan({ x: targetPanX, y: targetPanY });
+    setPan(clampPan((width / 2 - hikerXY.x) * zoom, (height / 2 - hikerXY.y) * zoom, zoom));
   }, [autoFollow, hikerXY?.x, hikerXY?.y, zoom]);
 
-  const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
-    if ((e.target as HTMLElement).closest('[data-post-node="true"]')) return;
-    setDragging(true);
-    setAutoFollow(false);
-    setDragOrigin({ x: e.clientX - pan.x, y: e.clientY - pan.y });
-  };
-
-  const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (!dragging) return;
-    setPan({
-      x: Math.max(-320, Math.min(320, e.clientX - dragOrigin.x)),
-      y: Math.max(-240, Math.min(240, e.clientY - dragOrigin.y)),
+  const applyZoom = (nextRaw: number) => {
+    const nextZoom = Number(Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, nextRaw)).toFixed(2));
+    setZoom((prevZoom) => {
+      const scaleRatio = nextZoom / prevZoom;
+      setPan((prevPan) => clampPan(prevPan.x * scaleRatio, prevPan.y * scaleRatio, nextZoom));
+      return nextZoom;
     });
   };
 
-  const handlePointerUp = () => setDragging(false);
+  const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    if ((e.target as HTMLElement).closest('[data-post-node="true"]')) return;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (activePointersRef.current.size === 2) {
+      const pts = Array.from(activePointersRef.current.values());
+      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      pinchStartRef.current = { dist: Math.max(10, dist), zoom };
+      setDragging(false);
+      setAutoFollow(false);
+      return;
+    }
+
+    const now = Date.now();
+    if (now - lastTapTimeRef.current < 280) {
+      applyZoom(zoom < 4.5 ? zoom * 1.6 : 1);
+      lastTapTimeRef.current = 0;
+      return;
+    }
+    lastTapTimeRef.current = now;
+
+    setDragging(true);
+    setAutoFollow(false);
+    dragOriginRef.current = { x: e.clientX - pan.x, y: e.clientY - pan.y };
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (activePointersRef.current.has(e.pointerId)) {
+      activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+
+    if (activePointersRef.current.size === 2 && pinchStartRef.current) {
+      const pts = Array.from(activePointersRef.current.values());
+      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      const ratio = dist / pinchStartRef.current.dist;
+      applyZoom(pinchStartRef.current.zoom * ratio);
+      return;
+    }
+
+    if (!dragging) return;
+    setPan(
+      clampPan(
+        e.clientX - dragOriginRef.current.x,
+        e.clientY - dragOriginRef.current.y,
+        zoom
+      )
+    );
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
+    activePointersRef.current.delete(e.pointerId);
+    if (activePointersRef.current.size < 2) {
+      pinchStartRef.current = null;
+    }
+    if (activePointersRef.current.size === 0) {
+      setDragging(false);
+    }
+  };
+
+  const handleWheel = (e: React.WheelEvent<SVGSVGElement>) => {
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.2 : 1 / 1.2;
+    applyZoom(zoom * factor);
+  };
 
   const resetView = () => {
     setAutoFollow(false);
@@ -170,29 +329,44 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
   };
 
   const handleCenterOnGps = () => {
-    const target = hikerXY ?? projection.toXY(mountain.posts[0].coordinates);
-    const nextZoom = Math.max(zoom, 1.25);
+    const target = hikerXY ?? projection.toXY(alignedPosts[0].coordinates);
+    const nextZoom = Math.max(zoom, 1.8);
     setZoom(nextZoom);
-    setPan({
-      x: Math.max(-320, Math.min(320, (width / 2 - target.x) * nextZoom)),
-      y: Math.max(-240, Math.min(240, (height / 2 - target.y) * nextZoom)),
-    });
+    setPan(
+      clampPan(
+        (width / 2 - target.x) * nextZoom,
+        (height / 2 - target.y) * nextZoom,
+        nextZoom
+      )
+    );
     setAutoFollow(true);
   };
 
-  const beaconRotationDeg =
-    hikerHeadingDeg ?? trailPosition.bearingToNextPostDeg ?? 0;
+  const invMarkerScale = 1 / Math.pow(zoom, 0.55);
+  const invStrokeScale = 1 / Math.pow(zoom, 0.45);
+  const beaconRotationDeg = hikerHeadingDeg ?? trailPosition.bearingToNextPostDeg ?? 0;
 
   const bgCanvas = isDark ? '#0D131A' : '#EFECE4';
   const gridStroke = isDark ? 'rgba(148, 163, 184, 0.10)' : 'rgba(51, 65, 85, 0.12)';
-  const contourStroke = isDark ? 'rgba(148, 163, 184, 0.22)' : 'rgba(120, 102, 74, 0.28)';
-  const contourIndexStroke = isDark ? 'rgba(16, 185, 129, 0.36)' : 'rgba(101, 82, 54, 0.52)';
+  const contourStroke = isDark ? 'rgba(148, 163, 184, 0.24)' : 'rgba(120, 102, 74, 0.30)';
+  const contourIndexStroke = isDark ? 'rgba(16, 185, 129, 0.44)' : 'rgba(101, 82, 54, 0.56)';
+
+  const activeSheetPost = sheetPostId
+    ? alignedPosts.find((p) => p.id === sheetPostId) ?? null
+    : null;
+  const showFullPostLabels = zoom >= 1.45;
 
   return (
     <div
       data-testid="offline-topo-map"
+      data-trail-source={
+        hasCustomGpx ? 'custom-gpx' : isRealTrail ? trailRoute?.source : 'direct-guide'
+      }
+      data-geojson-contours={contourFeatures.length}
+      data-geojson-stored={hasStoredGeoJson ? 'true' : 'false'}
+      data-zoom={zoom.toFixed(2)}
       className={`relative w-full ${
-        compact ? 'h-[310px] sm:h-[340px]' : 'h-[380px] sm:h-[460px] lg:h-[560px]'
+        compact ? 'h-[320px] sm:h-[360px]' : 'h-[390px] sm:h-[480px] lg:h-[580px]'
       } rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 select-none`}
       style={{ backgroundColor: bgCanvas }}
     >
@@ -202,9 +376,11 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
         onPointerLeave={handlePointerUp}
+        onWheel={handleWheel}
         role="img"
-        aria-label={`Peta topografi offline ${mountain.name} (${mountain.mainRoute})`}
+        aria-label={`Peta topografi vektor GeoJSON offline ${mountain.name}`}
       >
         <g
           transform={`translate(${width / 2 + pan.x}, ${height / 2 + pan.y}) scale(${zoom}) translate(${-width / 2}, ${-height / 2})`}
@@ -220,7 +396,7 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
                 x2={gx}
                 y2={height}
                 stroke={gridStroke}
-                strokeWidth="1"
+                strokeWidth={1 * invStrokeScale}
               />
             );
           })}
@@ -234,61 +410,90 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
                 x2={width}
                 y2={gy}
                 stroke={gridStroke}
-                strokeWidth="1"
+                strokeWidth={1 * invStrokeScale}
               />
             );
           })}
 
-          {/* Topographic Elevation Contours */}
-          {projection.contours.map((c, idx) => (
-            <g key={idx}>
-              <path
-                d={c.path}
+          {/* Real Local GeoJSON Elevation Contours (Marching Squares Vector Features) */}
+          <g data-testid="geojson-contour-layer">
+            {projection.contours.map((c, idx) => (
+              <g key={`cnt-${idx}`}>
+                <path
+                  d={c.path}
+                  fill="none"
+                  stroke={c.isIndex ? contourIndexStroke : contourStroke}
+                  strokeWidth={(c.isIndex ? 1.55 : 0.9) * invStrokeScale}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                {c.isIndex && idx % 2 === 0 && (
+                  <text
+                    x={c.labelX}
+                    y={c.labelY}
+                    className="text-[9.5px] font-mono tabular-nums pointer-events-none"
+                    fill={isDark ? '#94A3B8' : '#786852'}
+                  >
+                    {c.elev}m
+                  </text>
+                )}
+              </g>
+            ))}
+          </g>
+
+          {/* Official Trail Corridor & Polyline */}
+          <g opacity={hasCustomGpx ? 0.32 : 1}>
+            <polyline
+              points={trailPointsStr}
+              fill="none"
+              stroke={isDark ? 'rgba(16, 185, 129, 0.14)' : 'rgba(4, 120, 87, 0.14)'}
+              strokeWidth={14 * invStrokeScale}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <polyline
+              data-testid="offline-official-trail"
+              points={trailPointsStr}
+              fill="none"
+              stroke={isDark ? '#10B981' : '#047857'}
+              strokeWidth={(isRealTrail ? 3.4 : 2.8) * invStrokeScale}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeDasharray={
+                isRealTrail ? undefined : `${6 * invStrokeScale} ${5 * invStrokeScale}`
+              }
+            />
+          </g>
+
+          {/* Uploaded Custom GPX Track */}
+          {hasCustomGpx && customGpxPointsStr && (
+            <g data-testid="offline-custom-gpx-trail">
+              <polyline
+                points={customGpxPointsStr}
                 fill="none"
-                stroke={c.isIndex ? contourIndexStroke : contourStroke}
-                strokeWidth={c.isIndex ? 1.5 : 0.9}
+                stroke={isDark ? 'rgba(2, 6, 23, 0.85)' : 'rgba(15, 23, 42, 0.55)'}
+                strokeWidth={7 * invStrokeScale}
+                strokeLinecap="round"
+                strokeLinejoin="round"
               />
-              {c.isIndex && (
-                <text
-                  x={c.labelX}
-                  y={c.labelY}
-                  className="text-[10px] font-mono tabular-nums"
-                  fill={isDark ? '#64748B' : '#786852'}
-                >
-                  {c.elev}m
-                </text>
-              )}
+              <polyline
+                points={customGpxPointsStr}
+                fill="none"
+                stroke="#22D3EE"
+                strokeWidth={3.8 * invStrokeScale}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
             </g>
-          ))}
-
-          {/* Official Trail Corridor Buffer (subtle safety corridor around official trail) */}
-          <polyline
-            points={trailPointsStr}
-            fill="none"
-            stroke={isDark ? 'rgba(16, 185, 129, 0.14)' : 'rgba(4, 120, 87, 0.14)'}
-            strokeWidth="16"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-
-          {/* Main Official Trail Polyline */}
-          <polyline
-            points={trailPointsStr}
-            fill="none"
-            stroke={isDark ? '#10B981' : '#047857'}
-            strokeWidth="4"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeDasharray="10 6"
-          />
+          )}
 
           {/* Recorded GPS Breadcrumb Track */}
-          {recordedPoints.length > 1 && (
+          {!hasCustomGpx && recordedPoints.length > 1 && (
             <polyline
               points={recordedPointsStr}
               fill="none"
               stroke="#38BDF8"
-              strokeWidth="4.5"
+              strokeWidth={4.2 * invStrokeScale}
               strokeLinecap="round"
               strokeLinejoin="round"
             />
@@ -303,24 +508,24 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
                 x2={nearestTrailXY.x}
                 y2={nearestTrailXY.y}
                 stroke={trailPosition.isOffTrack ? '#F43F5E' : '#F59E0B'}
-                strokeWidth="2.5"
+                strokeWidth={2.4 * invStrokeScale}
                 strokeDasharray="5 4"
               />
               <circle
                 cx={nearestTrailXY.x}
                 cy={nearestTrailXY.y}
-                r="5"
+                r={5 * invMarkerScale}
                 fill={trailPosition.isOffTrack ? '#F43F5E' : '#F59E0B'}
                 stroke="#FFFFFF"
-                strokeWidth="1.5"
+                strokeWidth={1.5 * invMarkerScale}
               />
             </g>
           )}
 
-          {/* Hiking Posts */}
-          {mountain.posts.map((post, idx) => {
+          {/* Hiking Posts (Slim Badges on Zoom-Out, Full Labels on Zoom-In) */}
+          {alignedPosts.map((post, idx) => {
             const { x, y } = projection.toXY(post.coordinates);
-            const isSelected = post.id === selectedPostId;
+            const isSelected = post.id === sheetPostId;
             const fillCol = post.isSummit
               ? '#F59E0B'
               : post.isCampRecommended
@@ -331,38 +536,41 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
               ? '#1E293B'
               : '#FFFFFF';
 
-            // Flip callout box to left side when node sits near right edge so it stays clear of zoom controls
-            const placeLeft = x > width * 0.64;
-            const boxWidth = Math.min(188, Math.max(96, post.name.length * 6.2 + 14));
+            const showCallout =
+              showFullPostLabels || isSelected || idx === 0 || Boolean(post.isSummit);
+            const placeLeft = x > width * 0.66;
+            const shortName =
+              post.name.length > 18 ? `${post.name.slice(0, 17)}…` : post.name;
+            const boxWidth = Math.min(156, Math.max(82, shortName.length * 6.2 + 12));
             const labelOffsetX = placeLeft ? -(boxWidth + 10) : 12;
 
             return (
               <g
                 key={post.id}
                 data-post-node="true"
-                onClick={() => onSelectPost(post)}
+                onClick={() => {
+                  const nextOpen = sheetPostId === post.id ? null : post.id;
+                  setSheetPostId(nextOpen);
+                  setSheetExpanded(false);
+                  onSelectPost(nextOpen ? post : null);
+                }}
                 className="cursor-pointer"
+                transform={`translate(${x}, ${y}) scale(${invMarkerScale})`}
               >
                 {isSelected && (
-                  <circle
-                    cx={x}
-                    cy={y}
-                    r="16"
-                    fill="#10B981"
-                    fillOpacity="0.24"
-                  />
+                  <circle cx={0} cy={0} r="15" fill="#10B981" fillOpacity="0.24" />
                 )}
                 <circle
-                  cx={x}
-                  cy={y}
+                  cx={0}
+                  cy={0}
                   r={post.isSummit ? 9 : 7.5}
                   fill={fillCol}
                   stroke={isSelected ? '#F59E0B' : isDark ? '#F8FAFC' : '#0F172A'}
                   strokeWidth={isSelected ? '2.5' : '1.8'}
                 />
                 <text
-                  x={x}
-                  y={y + 3.5}
+                  x={0}
+                  y={3.5}
                   textAnchor="middle"
                   className="text-[9px] font-mono font-bold pointer-events-none"
                   fill={
@@ -376,57 +584,90 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
                   {post.isSummit ? '▲' : idx}
                 </text>
 
-                {/* Clean legible map callout */}
-                <g transform={`translate(${x + labelOffsetX}, ${y - 6})`}>
-                  <rect
-                    x="-4"
-                    y="-12"
-                    width={boxWidth}
-                    height="28"
-                    rx="6"
-                    fill={isDark ? 'rgba(11, 15, 20, 0.88)' : 'rgba(255, 255, 255, 0.92)'}
-                    stroke={
-                      isSelected
-                        ? '#F59E0B'
-                        : isDark
-                        ? 'rgba(51,65,85,0.9)'
-                        : 'rgba(203,213,225,1)'
+                {showCallout && (
+                  <g
+                    transform={
+                      isSelected && idx !== 0 && !post.isSummit
+                        ? `translate(${Math.round(-boxWidth / 2)}, -24)`
+                        : `translate(${labelOffsetX}, -5)`
                     }
-                    strokeWidth="1"
-                  />
-                  <text
-                    x="3"
-                    y="-1"
-                    className="text-[10.5px] font-semibold"
-                    fill={isDark ? '#F1F5F9' : '#0F172A'}
                   >
-                    {post.name.length > 24 ? `${post.name.slice(0, 23)}…` : post.name}
-                  </text>
-                  <text
-                    x="3"
-                    y="11"
-                    className="text-[9.5px] font-mono tabular-nums"
-                    fill={isDark ? '#94A3B8' : '#475569'}
-                  >
-                    {post.elevationM.toLocaleString('id-ID')} mdpl · {post.cumulativeKm} km
-                  </text>
-                </g>
+                    <rect
+                      x="-4"
+                      y="-10"
+                      width={boxWidth}
+                      height="22"
+                      rx="5"
+                      fill={isDark ? 'rgba(11, 15, 20, 0.92)' : 'rgba(255, 255, 255, 0.95)'}
+                      stroke={
+                        isSelected
+                          ? '#F59E0B'
+                          : isDark
+                          ? 'rgba(51,65,85,0.9)'
+                          : 'rgba(203,213,225,1)'
+                      }
+                      strokeWidth="1"
+                    />
+                    <text
+                      x="3"
+                      y="3"
+                      className="text-[10px] font-semibold"
+                      fill={isDark ? '#F1F5F9' : '#0F172A'}
+                    >
+                      {shortName}
+                    </text>
+                  </g>
+                )}
               </g>
             );
           })}
 
-          {/* Live Hiker GPS Beacon with Directional Cone */}
+          {/* GPX Start / End Markers */}
+          {hasCustomGpx && customGpxRoute && customGpxRoute.coordinates.length >= 2 && (
+            <>
+              {[
+                { label: 'Start GPX', coord: customGpxRoute.coordinates[0], fill: '#06B6D4' },
+                {
+                  label: 'Akhir GPX',
+                  coord: customGpxRoute.coordinates[customGpxRoute.coordinates.length - 1],
+                  fill: '#D946EF',
+                },
+              ].map((m) => {
+                const pt = projection.toXY(m.coord);
+                return (
+                  <g
+                    key={m.label}
+                    transform={`translate(${pt.x}, ${pt.y}) scale(${invMarkerScale})`}
+                  >
+                    <circle cx={0} cy={0} r={6.5} fill={m.fill} stroke="#FFFFFF" strokeWidth={2} />
+                    <text
+                      x={10}
+                      y={4}
+                      className="text-[10px] font-bold"
+                      fill={isDark ? '#67E8F9' : '#0E7490'}
+                    >
+                      {m.label}
+                    </text>
+                  </g>
+                );
+              })}
+            </>
+          )}
+
+          {/* Live Hiker GPS Beacon */}
           {hikerXY && (
-            <g data-testid="offline-hiker-beacon">
+            <g
+              data-testid="offline-hiker-beacon"
+              transform={`translate(${hikerXY.x}, ${hikerXY.y}) scale(${invMarkerScale})`}
+            >
               <circle
-                cx={hikerXY.x}
-                cy={hikerXY.y}
+                cx={0}
+                cy={0}
                 r="20"
                 fill={trailPosition.isOffTrack ? '#F43F5E' : '#0EA5E9'}
                 fillOpacity="0.22"
               />
-              {/* Directional heading arrow */}
-              <g transform={`translate(${hikerXY.x}, ${hikerXY.y}) rotate(${beaconRotationDeg})`}>
+              <g transform={`rotate(${beaconRotationDeg})`}>
                 <polygon
                   points="0,-16 -6,-6 6,-6"
                   fill={trailPosition.isOffTrack ? '#F43F5E' : '#38BDF8'}
@@ -435,8 +676,8 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
                 />
               </g>
               <circle
-                cx={hikerXY.x}
-                cy={hikerXY.y}
+                cx={0}
+                cy={0}
                 r="7"
                 fill={trailPosition.isOffTrack ? '#F43F5E' : '#0EA5E9'}
                 stroke="#FFFFFF"
@@ -447,15 +688,19 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
         </g>
       </svg>
 
-      {/* Top-Left Offline Topo & Live Trail Guidance HUD */}
-      <div className="absolute top-2.5 left-2.5 sm:top-3 sm:left-3 max-w-[calc(100%-68px)] px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-lg bg-white/92 dark:bg-[#0B0F14]/92 backdrop-blur-sm border border-slate-200 dark:border-slate-800 text-xs space-y-0.5">
+      {/* Top-Left Offline Topo & GeoJSON Vector HUD */}
+      <div className="absolute top-2.5 left-2.5 sm:top-3 sm:left-3 max-w-[calc(100%-64px)] px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-lg bg-white/92 dark:bg-[#0B0F14]/92 backdrop-blur-sm border border-slate-200 dark:border-slate-800 text-xs space-y-0.5 pointer-events-none">
         <div className="flex items-center gap-2 min-w-0">
           <p className="font-semibold text-slate-900 dark:text-slate-100 truncate">
-            Topografi Offline · {mountain.name}
+            Topo Vektor GeoJSON · {mountain.name}
           </p>
           {isTracking && (
             <span className="inline-flex items-center gap-1 text-[10px] font-mono font-semibold text-emerald-600 dark:text-emerald-400 shrink-0">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+              <span
+                className={`w-1.5 h-1.5 rounded-full bg-emerald-500 ${
+                  batterySaver ? '' : 'animate-pulse'
+                }`}
+              />
               LIVE
             </span>
           )}
@@ -478,20 +723,24 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
           </p>
         ) : (
           <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums truncate">
-            {mountain.mainRoute} · {mountain.posts.length} Pos · GPS Satelit Siap Offline
+            {hasCustomGpx && customGpxRoute
+              ? `Jalur GPX (${customGpxRoute.distanceKm} km) · ${contourFeatures.length} kontur lokal`
+              : trailLoading
+              ? 'Memuat jalur asli OSM...'
+              : `${contourFeatures.length} kontur GeoJSON · interval ${topoGeoJson.properties.contourIntervalM}m`}
           </p>
         )}
       </div>
 
-      {/* Top-Right Compass, Zoom & Auto-Follow GPS Controls */}
+      {/* Top-Right Compass, Zoom (up to 6x) & Auto-Follow GPS Controls */}
       <div
-        className={`absolute top-2.5 right-2.5 sm:top-3 sm:right-3 flex flex-col ${
+        className={`absolute top-2.5 right-2.5 sm:top-3 sm:right-3 z-10 flex flex-col ${
           compact ? 'gap-1 sm:gap-1.5' : 'gap-1.5'
         }`}
       >
         <div
           className={`${
-            compact ? 'w-9 h-9 sm:w-10 sm:h-10' : 'w-11 h-11 sm:w-10 sm:h-10'
+            compact ? 'w-9 h-9 sm:w-10 sm:h-10' : 'w-10 h-10'
           } rounded-lg bg-white/92 dark:bg-[#0B0F14]/92 border border-slate-200 dark:border-slate-800 flex flex-col items-center justify-center text-slate-700 dark:text-slate-200`}
           title="Arah Utara"
         >
@@ -504,8 +753,8 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
           aria-label="Ikuti posisi GPS di peta offline"
           title={autoFollow ? 'Auto-ikuti GPS aktif' : 'Pusatkan ke posisi GPS'}
           className={`${
-            compact ? 'w-9 h-9 sm:w-10 sm:h-10' : 'w-11 h-11 sm:w-10 sm:h-10'
-          } rounded-lg border flex items-center justify-center transition-colors ${
+            compact ? 'w-9 h-9 sm:w-10 sm:h-10' : 'w-10 h-10'
+          } rounded-lg border flex items-center justify-center touch-manipulation cursor-pointer ${
             autoFollow
               ? 'bg-sky-500 text-white border-sky-400 shadow-sm'
               : 'bg-white/92 dark:bg-[#0B0F14]/92 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -515,21 +764,29 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
         </button>
         <button
           type="button"
-          onClick={() => setZoom((z) => Math.min(2.4, Number((z + 0.25).toFixed(2))))}
+          onClick={() => applyZoom(zoom * 1.38)}
           aria-label="Perbesar peta topografi"
           className={`${
-            compact ? 'w-9 h-9 sm:w-10 sm:h-10' : 'w-11 h-11 sm:w-10 sm:h-10'
-          } rounded-lg bg-white/92 dark:bg-[#0B0F14]/92 border border-slate-200 dark:border-slate-800 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors`}
+            compact ? 'w-9 h-9 sm:w-10 sm:h-10' : 'w-10 h-10'
+          } rounded-lg bg-white/92 dark:bg-[#0B0F14]/92 border border-slate-200 dark:border-slate-800 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 touch-manipulation cursor-pointer`}
         >
           <Plus className="w-4 h-4" />
         </button>
+        <div
+          data-testid="offline-zoom-readout"
+          className={`${
+            compact ? 'w-9 sm:w-10' : 'w-10'
+          } py-0.5 rounded-md bg-white/92 dark:bg-[#0B0F14]/92 border border-slate-200 dark:border-slate-800 text-[10px] font-mono font-semibold text-center text-slate-600 dark:text-slate-300 tabular-nums`}
+        >
+          {zoom.toFixed(1)}×
+        </div>
         <button
           type="button"
-          onClick={() => setZoom((z) => Math.max(0.75, Number((z - 0.25).toFixed(2))))}
+          onClick={() => applyZoom(zoom / 1.38)}
           aria-label="Perkecil peta topografi"
           className={`${
-            compact ? 'w-9 h-9 sm:w-10 sm:h-10' : 'w-11 h-11 sm:w-10 sm:h-10'
-          } rounded-lg bg-white/92 dark:bg-[#0B0F14]/92 border border-slate-200 dark:border-slate-800 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors`}
+            compact ? 'w-9 h-9 sm:w-10 sm:h-10' : 'w-10 h-10'
+          } rounded-lg bg-white/92 dark:bg-[#0B0F14]/92 border border-slate-200 dark:border-slate-800 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 touch-manipulation cursor-pointer`}
         >
           <Minus className="w-4 h-4" />
         </button>
@@ -538,41 +795,101 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
           onClick={resetView}
           aria-label="Reset tampilan peta topografi"
           className={`${
-            compact ? 'w-9 h-9 sm:w-10 sm:h-10' : 'w-11 h-11 sm:w-10 sm:h-10'
-          } rounded-lg bg-white/92 dark:bg-[#0B0F14]/92 border border-slate-200 dark:border-slate-800 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors`}
+            compact ? 'w-9 h-9 sm:w-10 sm:h-10' : 'w-10 h-10'
+          } rounded-lg bg-white/92 dark:bg-[#0B0F14]/92 border border-slate-200 dark:border-slate-800 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 touch-manipulation cursor-pointer`}
         >
           <RotateCcw className="w-4 h-4" />
         </button>
       </div>
 
-      {/* Bottom Scale & Legend Bar */}
-      <div
-        className={`absolute bottom-2.5 left-2.5 right-2.5 sm:bottom-3 sm:left-3 sm:right-3 flex items-center justify-between gap-2 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-lg bg-white/92 dark:bg-[#0B0F14]/92 backdrop-blur-sm border border-slate-200 dark:border-slate-800 ${
-          compact ? 'text-[10px] sm:text-[11px] overflow-x-auto' : 'flex-wrap text-[11px]'
-        } text-slate-600 dark:text-slate-300`}
-      >
+      {/* Slim 1-Row Bottom Toast / Expandable Bottom Sheet when a Pos is Selected */}
+      {activeSheetPost ? (
         <div
-          className={`flex items-center ${
-            compact ? 'gap-2.5 whitespace-nowrap shrink-0' : 'gap-2.5 sm:gap-3 flex-wrap'
-          }`}
+          data-testid="offline-pos-bottom-sheet"
+          className="absolute bottom-2 left-2 right-2 z-20 rounded-xl bg-slate-950/94 text-white border border-white/15 backdrop-blur-md shadow-xl overflow-hidden"
         >
-          <span className="inline-flex items-center gap-1">
-            <span className="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full bg-blue-500 inline-block" /> Basecamp
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <span className="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full bg-emerald-500 inline-block" /> Jalur/Camp
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <span className="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full bg-amber-400 inline-block" /> Puncak
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <span className="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full bg-sky-400 inline-block" /> Jejak GPS
-          </span>
+          <div className="flex items-center justify-between gap-2 px-3 py-2">
+            <button
+              type="button"
+              onClick={() => setSheetExpanded((v) => !v)}
+              className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+            >
+              <span
+                className={`w-5 h-5 rounded-full text-[10px] font-mono font-bold flex items-center justify-center shrink-0 ${
+                  activeSheetPost.isSummit
+                    ? 'bg-amber-400 text-slate-950'
+                    : activeSheetPost.isCampRecommended
+                    ? 'bg-emerald-500 text-slate-950'
+                    : activeSheetPost.order === 0
+                    ? 'bg-blue-500 text-white'
+                    : 'bg-slate-700 text-white'
+                }`}
+              >
+                {activeSheetPost.isSummit ? '▲' : activeSheetPost.order}
+              </span>
+              <span className="text-xs font-semibold text-white truncate">
+                {activeSheetPost.name}
+              </span>
+              <span className="text-[11px] font-mono text-emerald-300 tabular-nums shrink-0">
+                {activeSheetPost.elevationM.toLocaleString('id-ID')}m · {activeSheetPost.cumulativeKm} km
+              </span>
+            </button>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => setSheetExpanded((v) => !v)}
+                aria-label={sheetExpanded ? 'Ringkas detail pos' : 'Lihat detail pos'}
+                className="p-1 rounded-md hover:bg-white/10 text-slate-300 cursor-pointer"
+              >
+                {sheetExpanded ? (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronUp className="w-3.5 h-3.5" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSheetPostId(null);
+                  setSheetExpanded(false);
+                  onSelectPost(null);
+                }}
+                aria-label="Tutup detail pos"
+                className="p-1 rounded-md hover:bg-white/10 text-slate-300 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+          {sheetExpanded && (
+            <div className="px-3 pb-2.5 pt-1 border-t border-white/10 text-[11px] space-y-1">
+              <p className="text-slate-200 leading-relaxed">{activeSheetPost.terrainNote}</p>
+              {activeSheetPost.facilities.length > 0 && (
+                <p className="text-amber-300 font-medium">
+                  Fasilitas: {activeSheetPost.facilities.join(' · ')}
+                </p>
+              )}
+            </div>
+          )}
         </div>
-        <span className="hidden sm:inline font-mono tabular-nums text-slate-500 dark:text-slate-400 shrink-0">
-          {autoFollow ? 'Ikuti GPS Aktif · ' : ''}Skala {(1 / zoom).toFixed(2)}×
-        </span>
-      </div>
+      ) : (
+        <div className="absolute bottom-2.5 left-2.5 right-2.5 sm:bottom-3 sm:left-3 sm:right-3 flex items-center justify-between gap-2 px-2.5 sm:px-3 py-1.5 rounded-lg bg-white/92 dark:bg-[#0B0F14]/92 backdrop-blur-sm border border-slate-200 dark:border-slate-800 text-[10.5px] sm:text-[11px] text-slate-600 dark:text-slate-300 overflow-x-auto no-scrollbar">
+          <div className="flex items-center gap-2.5 sm:gap-3 whitespace-nowrap shrink-0">
+            <span className="inline-flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full bg-blue-500 inline-block" /> Basecamp
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block" /> Jalur/Camp
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full bg-amber-400 inline-block" /> Puncak
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full bg-cyan-400 inline-block" /> {hasCustomGpx ? 'Jalur GPX' : 'Jejak GPS'}
+            </span>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

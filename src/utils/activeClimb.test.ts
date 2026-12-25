@@ -61,3 +61,34 @@ test('computeActiveClimbSnapshot reports zero remaining elevation at summit', ()
   assert.equal(snapshot.nextWaterPost, null);
   assert.equal(snapshot.passedPostIds.length, prau.posts.length);
 });
+
+test('computeActiveClimbSnapshot reverses target, post order, and ETA in Mode Turun (descent)', () => {
+  const merbabu = resolveMountainBasecamp(
+    INDONESIAN_MOUNTAINS.find((m) => m.id === 'merbabu')!,
+    'merbabu-suwanting'
+  );
+  const summit = merbabu.posts[merbabu.posts.length - 1];
+  const basecamp = merbabu.posts[0];
+  const trailPos = evaluateTrailPosition(summit.coordinates, merbabu.posts, 0.06, null, 'turun');
+
+  const snapshot = computeActiveClimbSnapshot({
+    mountain: merbabu,
+    hikerCoords: summit.coordinates,
+    hikerElevationM: summit.elevationM,
+    distanceTrackedKm: 0.2,
+    elapsedSeconds: 300,
+    trailPosition: trailPos,
+    direction: 'turun',
+  });
+
+  assert.equal(snapshot.direction, 'turun');
+  assert.equal(snapshot.destinationLabel, 'Basecamp');
+  assert.equal(snapshot.targetPost.id, basecamp.id);
+  assert.equal(snapshot.orderedPosts[0].id, summit.id);
+  assert.equal(snapshot.orderedPosts[snapshot.orderedPosts.length - 1].id, basecamp.id);
+  assert.ok(snapshot.remainingElevationToTargetM > 1000);
+  assert.ok(snapshot.remainingKmToTarget > 3);
+  assert.ok(snapshot.etaMinutesToTarget > 60);
+  assert.equal(trailPos.nextPost?.id, merbabu.posts[merbabu.posts.length - 2].id);
+});
+

@@ -5,6 +5,7 @@ import {
   assessHypothermiaRisk,
   bearingToCompassLabel,
   buildDefaultLogistics,
+  buildRealisticTrailPath,
   buildSosMessage,
   calculateBearingDegrees,
   calculateElevationProfileStats,
@@ -191,5 +192,71 @@ test('formatCoordinateDMS, buildSosMessage, and generateGpxXml produce valid fie
     { lat: -8.0155, lng: 112.9468, elevationM: 2114, timestamp: 1700000000000 },
   ]);
   assert.ok(gpx.includes('<gpx version="1.1"'));
+  assert.ok(gpx.includes('MountBlanc'));
   assert.ok(gpx.includes('<ele>2114</ele>'));
+});
+
+test('buildCompactSmsCoordinates creates an ultra-lightweight <= 160 char 2G SMS payload', async () => {
+  const { buildCompactSmsCoordinates } = await import('./hikingMath');
+  const semeru = INDONESIAN_MOUNTAINS[0];
+  const sms = buildCompactSmsCoordinates({
+    mountainName: semeru.name,
+    routeName: semeru.mainRoute,
+    condition: 'Hipotermia',
+    coordinates: { lat: -8.081234, lng: 112.921234 },
+    elevationM: 2700,
+    nearestPostName: 'Kalimati',
+  });
+  assert.ok(sms.length <= 160, `Expected <= 160 chars for single 2G SMS, got ${sms.length}: ${sms}`);
+  assert.ok(sms.includes('SOS MOUNTBLANC'));
+  assert.ok(sms.includes('-8.08123,112.92123'));
+  assert.ok(sms.includes('2700 mdpl'));
+});
+
+test('buildRealisticTrailPath uses real OSM/GPX coordinates faithfully and honest Pos-to-Pos fallback without fake zig-zags', () => {
+  const semeru = INDONESIAN_MOUNTAINS.find((m) => m.id === 'semeru')!;
+
+  // 1. Honest direct fallback when no real OSM trail is available: zero synthetic zig-zags
+  const fallbackPath = buildRealisticTrailPath(semeru.posts);
+  for (const post of semeru.posts) {
+    const exactMatch = fallbackPath.some(
+      (v) =>
+        Math.abs(v.lat - post.coordinates.lat) < 1e-6 &&
+        Math.abs(v.lng - post.coordinates.lng) < 1e-6
+    );
+    assert.ok(exactMatch, `Fallback path must pass through exact coordinate of ${post.name}`);
+  }
+  const seg0 = fallbackPath.filter((v) => v.segmentIndex === 0 && v.segmentRatio > 0 && v.segmentRatio < 1);
+  const p0 = semeru.posts[0].coordinates;
+  const p1 = semeru.posts[1].coordinates;
+  for (const v of seg0) {
+    const linLat = p0.lat + (p1.lat - p0.lat) * v.segmentRatio;
+    const linLng = p0.lng + (p1.lng - p0.lng) * v.segmentRatio;
+    const offsetM = haversineDistanceKm(v, { lat: linLat, lng: linLng }) * 1000;
+    assert.ok(offsetM < 2, `Fallback must not inject fake zig-zags, got ${offsetM.toFixed(1)}m`);
+  }
+
+  // 2. Real OSM/GPX coordinates are followed strictly without distortion
+  const mockRealOsmCoords = [
+    { lat: -7.5955, lng: 111.1572 },
+    { lat: -7.5959, lng: 111.1631 },
+    { lat: -7.5988, lng: 111.1704 },
+    { lat: -7.6035, lng: 111.1788 },
+    { lat: -7.6122, lng: 111.1865 },
+    { lat: -7.6252, lng: 111.1925 },
+  ];
+  const lawuBase = INDONESIAN_MOUNTAINS.find((m) => m.id === 'lawu')!;
+  const lawuCetho = resolveMountainBasecamp(lawuBase, 'lawu-cetho');
+  const realPath = buildRealisticTrailPath(lawuCetho.posts, mockRealOsmCoords);
+  assert.equal(realPath.length, mockRealOsmCoords.length);
+  assert.equal(realPath[0].lat, mockRealOsmCoords[0].lat);
+  assert.equal(realPath[realPath.length - 1].lat, mockRealOsmCoords[mockRealOsmCoords.length - 1].lat);
+
+  // Interpolated live tracking points along real OSM trail stay strictly on track (<= 5m deviation)
+  for (const frac of [0.12, 0.37, 0.64, 0.88]) {
+    const pos = interpolateTrailProgress(lawuCetho.posts, frac, mockRealOsmCoords);
+    const status = evaluateTrailPosition(pos.coordinates, lawuCetho.posts, 0.25, mockRealOsmCoords);
+    assert.equal(status.isOffTrack, false, `Expected on-track at progress ${frac}`);
+    assert.ok(status.deviationMeters <= 5, `Expected <=5m deviation at progress ${frac}, got ${status.deviationMeters}m`);
+  }
 });

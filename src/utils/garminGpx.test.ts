@@ -141,3 +141,26 @@ test('calculateHistoryStats aggregates trips, unique summits, distance, elevatio
   assert.equal(stats.highestElevationM, 3371);
   assert.equal(stats.highestMountainName, 'Gunung Sumbing');
 });
+
+test('parseGpxXml extracts <wpt> waypoints and matchMountainAndBasecampByGpx matches exact basecamp', async () => {
+  const { matchMountainAndBasecampByGpx } = await import('./garminGpx');
+  const gpxWithWaypoints = `<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="MountBlanc" xmlns="http://www.topografix.com/GPX/1/1">
+  <wpt lat="-7.484100" lon="110.405500"><ele>1370</ele><name>Basecamp Suwanting</name></wpt>
+  <wpt lat="-7.454900" lon="110.440400"><ele>3145</ele><name>Puncak Kenteng Songo</name></wpt>
+  <trk><name>Merbabu Suwanting Test</name><trkseg>
+    <trkpt lat="-7.484100" lon="110.405500"><ele>1370</ele><time>2026-08-17T01:00:00Z</time></trkpt>
+    <trkpt lat="-7.469000" lon="110.422000"><ele>2350</ele><time>2026-08-17T03:00:00Z</time></trkpt>
+    <trkpt lat="-7.454900" lon="110.440400"><ele>3145</ele><time>2026-08-17T05:00:00Z</time></trkpt>
+  </trkseg></trk>
+</gpx>`;
+
+  const parsed = parseGpxXml(gpxWithWaypoints);
+  assert.equal(parsed.waypoints.length, 2);
+  assert.equal(parsed.waypoints[0].name, 'Basecamp Suwanting');
+
+  const match = matchMountainAndBasecampByGpx(parsed.points, INDONESIAN_MOUNTAINS);
+  assert.equal(match?.mountain.id, 'merbabu');
+  assert.equal(match?.basecamp.id, 'merbabu-suwanting');
+});
+

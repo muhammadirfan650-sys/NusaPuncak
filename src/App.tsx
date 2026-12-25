@@ -14,12 +14,16 @@ import {
 import { INDONESIAN_MOUNTAINS } from './data/mountains';
 import {
   AppTab,
+  ClimbDirection,
   Coordinates,
+  GeoJsonFeatureCollection,
   HikingPost,
   LogisticsItem,
+  MapEngineType,
   MountainInfo,
   MountainWeatherData,
   OfflinePackRecord,
+  ResolvedTrailRoute,
   SavedTrackSession,
   TrackPoint,
 } from './types/hiking';
@@ -32,14 +36,30 @@ import {
   resolveMountainBasecamp,
 } from './utils/hikingMath';
 import { computeActiveClimbSnapshot } from './utils/activeClimb';
+import { buildSessionPosReport } from './utils/hikingReport';
+import { buildLocalTopoGeoJson } from './utils/offlineGeoJson';
+import {
+  evaluateOffTrackAlertState,
+  triggerOffTrackHapticAndBeep,
+} from './utils/offTrackAlert';
 import { fetchMountainWeather } from './services/weatherService';
+import {
+  buildTrailRouteKey,
+  fetchOfficialTrailRoute,
+  getCachedTrailRoute,
+} from './services/trailRouteService';
 import { MountainExplorer } from './components/MountainExplorer';
 import { MapTrackingView } from './components/MapTrackingView';
 import { WeatherView } from './components/WeatherView';
 import { LogisticsView } from './components/LogisticsView';
 import { HikingHistoryView } from './components/HikingHistoryView';
-import { ActiveClimbBar, ActiveClimbCockpitModal } from './components/ActiveClimbPanel';
+import {
+  ActiveClimbBar,
+  ActiveClimbCockpitModal,
+  OffTrackAlarmUiState,
+} from './components/ActiveClimbPanel';
 import { SosModal } from './components/SosModal';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 
 const STORAGE_KEYS = {
   theme: 'nusapuncak_theme_v1',
@@ -50,12 +70,14 @@ const STORAGE_KEYS = {
   logistics: 'nusapuncak_logistics_v2',
   savedTracks: 'nusapuncak_tracks_v1',
   activeClimb: 'nusapuncak_active_climb_v1',
+  batterySaver: 'mountblanc_battery_saver_v1',
 };
 
 interface PersistedActiveClimb {
   mountainId: string;
   basecampId?: string;
   trackingSource: 'gps' | 'simulasi';
+  climbDirection?: ClimbDirection;
   simProgress: number;
   hikerCoords: Coordinates | null;
   hikerElevationM: number;
@@ -100,16 +122,11 @@ export default function App() {
     []
   );
 
-  // Google Maps Platform Demo Key Quota Banner State (Section 8 Case A)
-  const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
-
-  // Offline Mode & Offline Packs
+  // Offline Mode & Offline Packs (100% OpenStreetMap / Esri / Local GeoJSON Topo)
   const [isOfflineMode, setIsOfflineMode] = useState<boolean>(() =>
     loadJson<boolean>(STORAGE_KEYS.offlineMode, false)
   );
-  const [mapEngine, setMapEngine] = useState<'google-terrain' | 'google-satellite' | 'offline-topo'>(
-    'google-terrain'
-  );
+  const [mapEngine, setMapEngine] = useState<MapEngineType>('osm-terrain');
   const [offlinePacks, setOfflinePacks] = useState<Record<string, OfflinePackRecord>>(() =>
     loadJson<Record<string, OfflinePackRecord>>(STORAGE_KEYS.offlinePacks, {})
   );
@@ -120,12 +137,37 @@ export default function App() {
   >({});
   const [weatherLoading, setWeatherLoading] = useState(false);
 
+  // Real OpenStreetMap / Custom GPX Trail Geometry State (keyed by mountainId:basecampId)
+  const [trailRoutesByKey, setTrailRoutesByKey] = useState<Record<string, ResolvedTrailRoute>>({});
+  const [customGpxRoute, setCustomGpxRoute] = useState<ResolvedTrailRoute | null>(null);
+  const [trailLoading, setTrailLoading] = useState(false);
+
   // Logistics State (per mountain)
   const [hikersCount, setHikersCount] = useState(2);
   const [durationDays, setDurationDays] = useState(3);
   const [logisticsByMountain, setLogisticsByMountain] = useState<
     Record<string, LogisticsItem[]>
   >(() => loadJson<Record<string, LogisticsItem[]>>(STORAGE_KEYS.logistics, {}));
+
+  // Mode Naik / Turun & Mode Hemat Baterai
+  const [climbDirection, setClimbDirection] = useState<ClimbDirection>(
+    () => initialActiveClimb?.climbDirection ?? 'naik'
+  );
+  const [batterySaverMode, setBatterySaverMode] = useState<boolean>(() =>
+    loadJson<boolean>(STORAGE_KEYS.batterySaver, false)
+  );
+
+  // Off-Track Sustained Haptic & Beep Alarm State
+  const [offTrackAlarm, setOffTrackAlarm] = useState<OffTrackAlarmUiState>({
+    isOffTrack: false,
+    elapsedSec: 0,
+    alarmActive: false,
+    secondsUntilAlarm: 30,
+    isMuted: false,
+  });
+  const offTrackElapsedRef = useRef(0);
+  const offTrackLastAlertRef = useRef<number | null>(null);
+  const offTrackMutedRef = useRef(false);
 
   // Live GPS Tracking State (restored from localStorage if a climb was in progress)
   const [isTracking, setIsTracking] = useState(false);
@@ -160,7 +202,9 @@ export default function App() {
 
   const geoWatchIdRef = useRef<number | null>(null);
   const hrSamplesRef = useRef<number[]>([]);
-  const skipNextMountainResetRef = useRef(Boolean(initialActiveClimb && initialActiveClimb.recordedPoints.length > 0));
+  const skipNextMountainResetRef = useRef(
+    Boolean(initialActiveClimb && initialActiveClimb.recordedPoints.length > 0)
+  );
 
   const selectedMountain = useMemo<MountainInfo>(() => {
     const base =
@@ -172,6 +216,34 @@ export default function App() {
   const activeBasecampId =
     selectedMountain.activeBasecamp?.id ?? selectedMountain.basecamps[0]?.id ?? 'default';
   const logisticsKey = `${selectedMountain.id}:${activeBasecampId}`;
+  const activeTrailKey = buildTrailRouteKey(selectedMountain.id, activeBasecampId);
+  const activeTrailRoute =
+    trailRoutesByKey[activeTrailKey] ??
+    getCachedTrailRoute(activeTrailKey, offlinePacks[selectedMountain.id]) ??
+    null;
+  const activeRealTrailCoords =
+    activeTrailRoute && activeTrailRoute.coordinates.length >= 4
+      ? activeTrailRoute.coordinates
+      : null;
+  const effectiveTrailCoords =
+    customGpxRoute && customGpxRoute.coordinates.length >= 4
+      ? customGpxRoute.coordinates
+      : activeRealTrailCoords;
+  const activeStoredGeoJson: GeoJsonFeatureCollection | null =
+    offlinePacks[selectedMountain.id]?.topoGeoJson?.[activeTrailKey] ?? null;
+
+  // Switching to Medan (OSM) or Satelit (Esri) exits Offline mode so buttons respond immediately on mobile
+  const handleChangeMapEngine = (engine: MapEngineType) => {
+    if (engine !== 'offline-topo' && isOfflineMode) {
+      setIsOfflineMode(false);
+    }
+    setMapEngine(engine);
+  };
+
+  const handleSelectMountain = (mountainId: string) => {
+    setCustomGpxRoute(null);
+    setSelectedMountainId(mountainId);
+  };
 
   // Sync HTML .dark class and persist theme
   useEffect(() => {
@@ -181,12 +253,10 @@ export default function App() {
     localStorage.setItem(STORAGE_KEYS.theme, isDark ? 'dark' : 'light');
   }, [isDark]);
 
-  // Listen for GMP Demo Key quota event
+  // Persist Battery Saver preference
   useEffect(() => {
-    const handler = () => setGmpQuotaExceeded(true);
-    window.addEventListener('gmp-quota-exceeded', handler);
-    return () => window.removeEventListener('gmp-quota-exceeded', handler);
-  }, []);
+    localStorage.setItem(STORAGE_KEYS.batterySaver, JSON.stringify(batterySaverMode));
+  }, [batterySaverMode]);
 
   // Persist user preferences & data
   useEffect(() => {
@@ -221,6 +291,7 @@ export default function App() {
           mountainId: selectedMountain.id,
           basecampId: activeBasecampId,
           trackingSource,
+          climbDirection,
           simProgress,
           hikerCoords,
           hikerElevationM,
@@ -240,6 +311,7 @@ export default function App() {
     selectedMountain.id,
     activeBasecampId,
     trackingSource,
+    climbDirection,
     simProgress,
     hikerCoords,
     hikerElevationM,
@@ -288,7 +360,36 @@ export default function App() {
     refreshWeather(selectedMountain, isOfflineMode);
   }, [selectedMountain.id, activeBasecampId, isOfflineMode]);
 
-  // Live Tracking Timer + Simulation / Geolocation Engine
+  // Fetch real mapped OpenStreetMap hiking footpath for active mountain + basecamp
+  useEffect(() => {
+    let cancelled = false;
+    const cached = getCachedTrailRoute(activeTrailKey, offlinePacks[selectedMountain.id]);
+    if (cached && cached.coordinates.length >= 4) {
+      setTrailRoutesByKey((prev) =>
+        prev[activeTrailKey] ? prev : { ...prev, [activeTrailKey]: cached }
+      );
+      setTrailLoading(false);
+      return;
+    }
+
+    setTrailLoading(true);
+    fetchOfficialTrailRoute(selectedMountain, isOfflineMode, offlinePacks[selectedMountain.id])
+      .then((resolved) => {
+        if (!cancelled) {
+          setTrailRoutesByKey((prev) => ({ ...prev, [activeTrailKey]: resolved }));
+          setTrailLoading(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setTrailLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedMountain.id, activeBasecampId, activeTrailKey, isOfflineMode]);
+
+  // Live Tracking Timer + Simulation / Geolocation Engine (with Mode Hemat Baterai & Mode Turun)
   useEffect(() => {
     if (!isTracking) {
       if (geoWatchIdRef.current !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
@@ -303,13 +404,56 @@ export default function App() {
     }, 1000);
 
     let simTimer: number | null = null;
+    let pollTimeout: number | null = null;
+    let cancelled = false;
+
+    const handleGpsPosition = (pos: GeolocationPosition) => {
+      const coord: Coordinates = {
+        lat: pos.coords.latitude,
+        lng: pos.coords.longitude,
+      };
+      const elev = pos.coords.altitude ?? selectedMountain.posts[0].elevationM;
+      setHikerCoords(coord);
+      setHikerElevationM(elev);
+      setRecordedPoints((pts) => {
+        const last = pts[pts.length - 1];
+        if (last) {
+          const segKm = haversineDistanceKm(last, coord);
+          if (segKm >= 0.005) {
+            setDistanceTrackedKm((d) => d + segKm);
+            if (elev > last.elevationM) {
+              setElevationGainM((g) => g + (elev - last.elevationM));
+            }
+          }
+        }
+        return [
+          ...pts,
+          { lat: coord.lat, lng: coord.lng, elevationM: elev, timestamp: Date.now() },
+        ];
+      });
+    };
+
+    const handleGpsError = () => {
+      setTrackingError(
+        'Akses GPS perangkat tidak tersedia atau ditolak. Beralih ke Simulasi Jalur GPS untuk uji pelacakan.'
+      );
+      setIsTracking(false);
+    };
 
     if (trackingSource === 'simulasi') {
       setTrackingError(null);
+      const stepIntervalMs = batterySaverMode ? 3000 : 1200;
       simTimer = window.setInterval(() => {
         setSimProgress((prev) => {
-          const next = Math.min(1, Number((prev + 0.015).toFixed(4)));
-          const interp = interpolateTrailProgress(selectedMountain.posts, next);
+          const next =
+            climbDirection === 'turun'
+              ? Math.max(0, Number((prev - 0.015).toFixed(4)))
+              : Math.min(1, Number((prev + 0.015).toFixed(4)));
+          const interp = interpolateTrailProgress(
+            selectedMountain.posts,
+            next,
+            effectiveTrailCoords
+          );
           setHikerCoords(interp.coordinates);
           setHikerElevationM((prevElev) => {
             if (interp.elevationM > prevElev) {
@@ -317,7 +461,12 @@ export default function App() {
             }
             return interp.elevationM;
           });
-          setDistanceTrackedKm(interp.cumulativeKm);
+          setDistanceTrackedKm((prevKm) => {
+            if (climbDirection === 'turun') {
+              return Math.max(prevKm, Number(((1 - next) * (selectedMountain.posts[selectedMountain.posts.length - 1]?.cumulativeKm ?? 5)).toFixed(2)));
+            }
+            return interp.cumulativeKm;
+          });
           setRecordedPoints((pts) => [
             ...pts,
             {
@@ -327,67 +476,111 @@ export default function App() {
               timestamp: Date.now(),
             },
           ]);
-          if (next >= 1) {
+          if ((climbDirection === 'naik' && next >= 1) || (climbDirection === 'turun' && next <= 0)) {
             setIsTracking(false);
           }
           return next;
         });
-      }, 1200);
+      }, stepIntervalMs);
     } else if (typeof navigator !== 'undefined' && navigator.geolocation) {
       setTrackingError(null);
-      geoWatchIdRef.current = navigator.geolocation.watchPosition(
-        (pos) => {
-          const coord: Coordinates = {
-            lat: pos.coords.latitude,
-            lng: pos.coords.longitude,
-          };
-          const elev = pos.coords.altitude ?? selectedMountain.posts[0].elevationM;
-          setHikerCoords(coord);
-          setHikerElevationM(elev);
-          setRecordedPoints((pts) => {
-            const last = pts[pts.length - 1];
-            if (last) {
-              const segKm = haversineDistanceKm(last, coord);
-              if (segKm >= 0.005) {
-                setDistanceTrackedKm((d) => d + segKm);
-                if (elev > last.elevationM) {
-                  setElevationGainM((g) => g + (elev - last.elevationM));
-                }
-              }
-            }
-            return [
-              ...pts,
-              { lat: coord.lat, lng: coord.lng, elevationM: elev, timestamp: Date.now() },
-            ];
-          });
-        },
-        () => {
-          setTrackingError(
-            'Akses GPS perangkat tidak tersedia atau ditolak. Beralih ke Simulasi Jalur GPS untuk uji pelacakan.'
-          );
-          setIsTracking(false);
-        },
-        { enableHighAccuracy: true, maximumAge: 3000, timeout: 10000 }
-      );
+      if (batterySaverMode) {
+        // Mode Hemat Baterai: poll GPS every 20s (30s when screen/tab hidden) instead of continuous watchPosition
+        const schedulePoll = () => {
+          if (cancelled) return;
+          const intervalMs = typeof document !== 'undefined' && document.hidden ? 30_000 : 20_000;
+          pollTimeout = window.setTimeout(() => {
+            if (cancelled) return;
+            navigator.geolocation.getCurrentPosition(
+              (pos) => {
+                handleGpsPosition(pos);
+                schedulePoll();
+              },
+              () => {
+                handleGpsError();
+              },
+              { enableHighAccuracy: false, maximumAge: 15_000, timeout: 12_000 }
+            );
+          }, intervalMs);
+        };
+
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            handleGpsPosition(pos);
+            schedulePoll();
+          },
+          () => {
+            handleGpsError();
+          },
+          { enableHighAccuracy: true, maximumAge: 5_000, timeout: 12_000 }
+        );
+
+        const handleVisibility = () => {
+          if (pollTimeout !== null) {
+            window.clearTimeout(pollTimeout);
+            pollTimeout = null;
+          }
+          schedulePoll();
+        };
+        document.addEventListener('visibilitychange', handleVisibility);
+
+        return () => {
+          cancelled = true;
+          document.removeEventListener('visibilitychange', handleVisibility);
+          window.clearInterval(secTimer);
+          if (pollTimeout !== null) window.clearTimeout(pollTimeout);
+        };
+      } else {
+        geoWatchIdRef.current = navigator.geolocation.watchPosition(
+          handleGpsPosition,
+          handleGpsError,
+          { enableHighAccuracy: true, maximumAge: 3000, timeout: 10000 }
+        );
+      }
     } else {
       setTrackingError('Perangkat ini tidak mendukung Geolocation. Gunakan Simulasi Jalur GPS.');
       setIsTracking(false);
     }
 
     return () => {
+      cancelled = true;
       window.clearInterval(secTimer);
       if (simTimer !== null) window.clearInterval(simTimer);
+      if (pollTimeout !== null) window.clearTimeout(pollTimeout);
       if (geoWatchIdRef.current !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
         navigator.geolocation.clearWatch(geoWatchIdRef.current);
         geoWatchIdRef.current = null;
       }
     };
-  }, [isTracking, trackingSource, selectedMountain]);
+  }, [isTracking, trackingSource, selectedMountain, effectiveTrailCoords, batterySaverMode, climbDirection]);
+
+  const handleChangeClimbDirection = (dir: ClimbDirection) => {
+    setClimbDirection(dir);
+    if (dir === 'turun' && (!hikerCoords || simProgress <= 0.02)) {
+      const summitPost = selectedMountain.posts[selectedMountain.posts.length - 1];
+      if (summitPost) {
+        setSimProgress(1);
+        setHikerCoords(summitPost.coordinates);
+        setHikerElevationM(summitPost.elevationM);
+      }
+    } else if (dir === 'naik' && (!hikerCoords || simProgress >= 0.98)) {
+      const startPost = selectedMountain.posts[0];
+      if (startPost) {
+        setSimProgress(0);
+        setHikerCoords(startPost.coordinates);
+        setHikerElevationM(startPost.elevationM);
+      }
+    }
+  };
 
   const handleStartTracking = () => {
     setTrackingError(null);
     if (recordedPoints.length === 0 && trackingSource === 'simulasi') {
-      const startPost = selectedMountain.posts[0];
+      const startPost =
+        climbDirection === 'turun'
+          ? selectedMountain.posts[selectedMountain.posts.length - 1]
+          : selectedMountain.posts[0];
+      setSimProgress(climbDirection === 'turun' ? 1 : 0);
       setHikerCoords(startPost.coordinates);
       setHikerElevationM(startPost.elevationM);
       setRecordedPoints([
@@ -404,14 +597,27 @@ export default function App() {
 
   const handleResetTracking = () => {
     setIsTracking(false);
-    setSimProgress(0);
+    setSimProgress(climbDirection === 'turun' ? 1 : 0);
     setHikerCoords(null);
-    setHikerElevationM(selectedMountain.posts[0].elevationM);
+    setHikerElevationM(
+      climbDirection === 'turun'
+        ? selectedMountain.posts[selectedMountain.posts.length - 1]?.elevationM ?? selectedMountain.elevationM
+        : selectedMountain.posts[0].elevationM
+    );
     setDistanceTrackedKm(0);
     setElevationGainM(0);
     setElapsedSeconds(0);
     setRecordedPoints([]);
     hrSamplesRef.current = [];
+    offTrackElapsedRef.current = 0;
+    offTrackLastAlertRef.current = null;
+    setOffTrackAlarm((prev) => ({
+      ...prev,
+      isOffTrack: false,
+      elapsedSec: 0,
+      alarmActive: false,
+      secondsUntilAlarm: 30,
+    }));
     setTrackingError(null);
   };
 
@@ -424,12 +630,15 @@ export default function App() {
             hrSamplesRef.current.reduce((sum, v) => sum + v, 0) / hrSamplesRef.current.length
           )
         : undefined;
-    const session: SavedTrackSession = {
+    const baseSession: SavedTrackSession = {
       id: `trk-${Date.now()}`,
       mountainId: selectedMountain.id,
+      basecampId: activeBasecampId,
       mountainName: selectedMountain.name,
       routeName: selectedMountain.mainRoute,
-      startedAt: new Date().toISOString(),
+      startedAt: recordedPoints[0]?.timestamp
+        ? new Date(recordedPoints[0].timestamp).toISOString()
+        : new Date().toISOString(),
       durationSec: elapsedSeconds,
       distanceKm: distanceTrackedKm,
       elevationGainM: Math.round(elevationGainM),
@@ -439,6 +648,11 @@ export default function App() {
       summitReached: maxElev >= selectedMountain.elevationM - 150,
       partySize: hikersCount,
       avgHeartRateBpm: avgHr,
+    };
+    const report = buildSessionPosReport(baseSession, INDONESIAN_MOUNTAINS);
+    const session: SavedTrackSession = {
+      ...baseSession,
+      posSplits: report.segments,
     };
     setSavedSessions((prev) => [session, ...prev]);
     setIsTracking(false);
@@ -455,10 +669,29 @@ export default function App() {
   const handleInspectTrackOnMap = (session: SavedTrackSession) => {
     setIsTracking(false);
     const matchingMountain = INDONESIAN_MOUNTAINS.find((m) => m.id === session.mountainId);
-    if (matchingMountain && matchingMountain.id !== selectedMountainId) {
-      skipNextMountainResetRef.current = true;
-      setSelectedMountainId(matchingMountain.id);
+    if (matchingMountain) {
+      const switchingMountain = matchingMountain.id !== selectedMountainId;
+      const targetBcId =
+        session.basecampId &&
+        matchingMountain.basecamps.some((b) => b.id === session.basecampId)
+          ? session.basecampId
+          : undefined;
+      const switchingBasecamp = Boolean(targetBcId && targetBcId !== basecampByMountain[matchingMountain.id]);
+
+      if (switchingMountain || switchingBasecamp) {
+        skipNextMountainResetRef.current = true;
+      }
+      if (switchingMountain) {
+        setSelectedMountainId(matchingMountain.id);
+      }
+      if (targetBcId) {
+        setBasecampByMountain((prev) => ({
+          ...prev,
+          [matchingMountain.id]: targetBcId,
+        }));
+      }
     }
+
     if (session.points.length >= 2) {
       const lastPt = session.points[session.points.length - 1];
       setRecordedPoints(session.points);
@@ -467,6 +700,19 @@ export default function App() {
       setDistanceTrackedKm(session.distanceKm);
       setElevationGainM(session.elevationGainM);
       setElapsedSeconds(session.durationSec);
+
+      // Install the exact uploaded/recorded GPX track directly onto the map (online + offline)
+      const gpxTrail: ResolvedTrailRoute = {
+        routeKey: `custom-gpx:${session.id}`,
+        source: 'custom-gpx',
+        sourceLabel: session.routeName || `Jalur GPX ${session.mountainName}`,
+        distanceKm: session.distanceKm,
+        trailNames: [session.mountainName],
+        coordinates: session.points.map((p) => ({ lat: p.lat, lng: p.lng })),
+        waypoints: session.waypoints,
+        fetchedAt: session.startedAt,
+      };
+      setCustomGpxRoute(gpxTrail);
     }
     setActiveTab('peta');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -480,6 +726,32 @@ export default function App() {
   };
 
   const handleDownloadOfflinePack = (mountain: MountainInfo) => {
+    const mountainTrails: Record<string, ResolvedTrailRoute> = {};
+    const topoGeoJsonMap: Record<string, GeoJsonFeatureCollection> = {
+      ...(offlinePacks[mountain.id]?.topoGeoJson ?? {}),
+    };
+
+    for (const bc of mountain.basecamps) {
+      const k = buildTrailRouteKey(mountain.id, bc.id);
+      const existing = trailRoutesByKey[k] ?? getCachedTrailRoute(k);
+      if (existing && existing.coordinates.length >= 4) {
+        mountainTrails[k] = existing;
+      }
+      const resolvedBcMountain = resolveMountainBasecamp(mountain, bc.id);
+      const trailCoords =
+        existing && existing.coordinates.length >= 4
+          ? existing.coordinates
+          : resolvedBcMountain.posts.map((p) => p.coordinates);
+      topoGeoJsonMap[k] = buildLocalTopoGeoJson({
+        mountain: resolvedBcMountain,
+        basecampId: bc.id,
+        alignedPosts: resolvedBcMountain.posts,
+        trailCoords,
+        trailSource: existing?.source ?? 'direct-guide',
+        trailDistanceKm: existing?.distanceKm ?? bc.totalDistanceRoundTripKm / 2,
+      });
+    }
+
     setOfflinePacks((prev) => ({
       ...prev,
       [mountain.id]: {
@@ -488,8 +760,42 @@ export default function App() {
         sizeMb: mountain.offlinePackSizeMb,
         postCount: mountain.posts.length,
         cachedWeather: weatherByMountain[mountain.id],
+        cachedTrails:
+          Object.keys(mountainTrails).length > 0 ? mountainTrails : prev[mountain.id]?.cachedTrails,
+        topoGeoJson: topoGeoJsonMap,
       },
     }));
+
+    // Also prefetch active basecamp's real OSM trail and regenerate its local GeoJSON contours
+    const currentBcId = mountain.activeBasecamp?.id ?? mountain.basecamps[0]?.id ?? 'default';
+    const currentKey = buildTrailRouteKey(mountain.id, currentBcId);
+    if (!mountainTrails[currentKey] && !isOfflineMode) {
+      fetchOfficialTrailRoute(mountain, false).then((resolved) => {
+        if (resolved.coordinates.length >= 4) {
+          setTrailRoutesByKey((prev) => ({ ...prev, [currentKey]: resolved }));
+          const freshGeoJson = buildLocalTopoGeoJson({
+            mountain,
+            basecampId: currentBcId,
+            alignedPosts: mountain.posts,
+            trailCoords: resolved.coordinates,
+            trailSource: resolved.source,
+            trailDistanceKm: resolved.distanceKm,
+          });
+          setOfflinePacks((prev) => {
+            const pack = prev[mountain.id];
+            if (!pack) return prev;
+            return {
+              ...prev,
+              [mountain.id]: {
+                ...pack,
+                cachedTrails: { ...(pack.cachedTrails ?? {}), [currentKey]: resolved },
+                topoGeoJson: { ...(pack.topoGeoJson ?? {}), [currentKey]: freshGeoJson },
+              },
+            };
+          });
+        }
+      });
+    }
   };
 
   const handleDeleteOfflinePack = (mountainId: string) => {
@@ -514,6 +820,7 @@ export default function App() {
   };
 
   const handleSelectBasecamp = (basecampId: string) => {
+    setCustomGpxRoute(null);
     setBasecampByMountain((prev) => ({
       ...prev,
       [selectedMountain.id]: basecampId,
@@ -521,6 +828,7 @@ export default function App() {
   };
 
   const handleOpenPostOnMap = (mountain: MountainInfo, post: HikingPost) => {
+    setCustomGpxRoute(null);
     setSelectedMountainId(mountain.id);
     if (mountain.activeBasecamp) {
       setBasecampByMountain((prev) => ({
@@ -543,10 +851,72 @@ export default function App() {
 
   const activeWeather = weatherByMountain[selectedMountain.id] ?? null;
 
+  // Evaluate trail position with 60m safety deviation threshold + active climbDirection (Naik/Turun)
   const activeTrailPosition = useMemo(() => {
     const refCoord = hikerCoords ?? selectedMountain.posts[0].coordinates;
-    return evaluateTrailPosition(refCoord, selectedMountain.posts);
-  }, [hikerCoords, selectedMountain.posts]);
+    return evaluateTrailPosition(
+      refCoord,
+      selectedMountain.posts,
+      0.06,
+      effectiveTrailCoords,
+      climbDirection
+    );
+  }, [hikerCoords, selectedMountain.posts, effectiveTrailCoords, climbDirection]);
+
+  // Sustained Off-Track Haptic Vibration & Audible Beep Alert (deviation > 60m for >= 30s)
+  useEffect(() => {
+    if (!hikerCoords) {
+      offTrackElapsedRef.current = 0;
+      offTrackLastAlertRef.current = null;
+      setOffTrackAlarm((prev) =>
+        prev.isOffTrack || prev.alarmActive || prev.elapsedSec > 0
+          ? { ...prev, isOffTrack: false, elapsedSec: 0, alarmActive: false, secondsUntilAlarm: 30 }
+          : prev
+      );
+      return;
+    }
+
+    const tick = () => {
+      const next = evaluateOffTrackAlertState({
+        deviationMeters: activeTrailPosition.deviationMeters,
+        thresholdMeters: 60,
+        triggerAfterSec: 30,
+        repeatIntervalSec: 15,
+        elapsedOffTrackSec: offTrackElapsedRef.current,
+        lastAlertAtSec: offTrackLastAlertRef.current,
+        deltaSec: 1,
+        isMuted: offTrackMutedRef.current,
+      });
+
+      offTrackElapsedRef.current = next.nextElapsedOffTrackSec;
+      offTrackLastAlertRef.current = next.nextLastAlertAtSec;
+
+      if (next.shouldTriggerAlarm) {
+        triggerOffTrackHapticAndBeep();
+      }
+
+      setOffTrackAlarm({
+        isOffTrack: next.isOffTrack,
+        elapsedSec: next.nextElapsedOffTrackSec,
+        alarmActive: next.alarmActive,
+        secondsUntilAlarm: next.secondsUntilAlarm,
+        isMuted: offTrackMutedRef.current,
+      });
+    };
+
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [hikerCoords, activeTrailPosition.deviationMeters]);
+
+  const handleToggleMuteOffTrackAlarm = () => {
+    const nextMuted = !offTrackMutedRef.current;
+    offTrackMutedRef.current = nextMuted;
+    setOffTrackAlarm((prev) => ({ ...prev, isMuted: nextMuted }));
+  };
+
+  const handleTestOffTrackAlarm = () => {
+    triggerOffTrackHapticAndBeep();
+  };
 
   const activeClimbSnapshot = useMemo(
     () =>
@@ -557,6 +927,7 @@ export default function App() {
         distanceTrackedKm,
         elapsedSeconds,
         trailPosition: activeTrailPosition,
+        direction: climbDirection,
       }),
     [
       selectedMountain,
@@ -565,6 +936,7 @@ export default function App() {
       distanceTrackedKm,
       elapsedSeconds,
       activeTrailPosition,
+      climbDirection,
     ]
   );
 
@@ -583,37 +955,20 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#F7F8FA] text-slate-900 dark:bg-[#0B0F14] dark:text-slate-100 flex flex-col">
-      {/* Required Google Maps Platform Demo Key Quota Banner */}
-      {gmpQuotaExceeded && (
-        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
-          <span>
-            Google Maps Platform quota reached. If you are the app owner, visit{' '}
-            <a
-              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="underline font-semibold text-amber-950 hover:text-amber-800"
-            >
-              maps developer site
-            </a>{' '}
-            for instructions to update your account.
-          </span>
-        </div>
-      )}
-
       {/* Strict 3-Zone Top Bar Contract */}
       <header className="sticky top-0 z-40 h-[52px] md:h-16 bg-white/92 dark:bg-[#0B0F14]/92 backdrop-blur-md border-b border-slate-200 dark:border-slate-800/90">
         <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-4 md:gap-8">
           {/* Zone 1: Single-line Brand Wordmark */}
           <button
             type="button"
+            data-testid="brand-wordmark"
             onClick={() => setActiveTab('gunung')}
-            className="font-display text-lg sm:text-xl font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0"
+            className="font-display text-lg sm:text-xl font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0 cursor-pointer"
           >
-            NusaPuncak
+            MountBlanc
           </button>
 
-          {/* Zone 2: 4 Clean Single-Line Nav Links (Desktop) */}
+          {/* Zone 2: Clean Single-Line Nav Links (Desktop) */}
           <nav
             aria-label="Navigasi utama"
             className="hidden md:flex items-center gap-7 text-sm font-medium"
@@ -625,7 +980,7 @@ export default function App() {
                   key={item.id}
                   type="button"
                   onClick={() => setActiveTab(item.id)}
-                  className={`py-1 whitespace-nowrap shrink-0 transition-colors border-b-2 ${
+                  className={`py-1 whitespace-nowrap shrink-0 transition-colors border-b-2 cursor-pointer ${
                     active
                       ? 'text-emerald-600 dark:text-emerald-400 border-emerald-500'
                       : 'text-slate-600 dark:text-slate-400 border-transparent hover:text-slate-900 dark:hover:text-slate-100'
@@ -641,8 +996,9 @@ export default function App() {
           <div className="shrink-0">
             <button
               type="button"
+              data-testid="header-sos-btn"
               onClick={() => setSosOpen(true)}
-              className="min-h-[38px] px-3.5 sm:px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0 transition-colors"
+              className="min-h-[38px] px-3.5 sm:px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
             >
               <ShieldAlert className="w-4 h-4" />
               SOS Darurat
@@ -651,7 +1007,7 @@ export default function App() {
         </div>
       </header>
 
-      {/* Responsive Workspace Context Bar (Mountain + Basecamp Switcher, Offline Toggle, Dark/Light Mode) */}
+      {/* Responsive Workspace Context Bar (Mountain + Basecamp Switcher, PWA Install, Offline Toggle, Dark/Light Mode) */}
       <div className="border-b border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#10161E]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 lg:gap-4">
           {/* Mountain & Basecamp Selectors */}
@@ -666,7 +1022,7 @@ export default function App() {
               <select
                 id="active-mountain-select"
                 value={selectedMountain.id}
-                onChange={(e) => setSelectedMountainId(e.target.value)}
+                onChange={(e) => handleSelectMountain(e.target.value)}
                 className="w-full lg:w-auto min-w-0 min-h-[42px] lg:min-h-[36px] px-3 py-1.5 rounded-xl lg:rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#17202B] text-sm font-semibold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500 truncate"
               >
                 {INDONESIAN_MOUNTAINS.map((m) => (
@@ -699,12 +1055,14 @@ export default function App() {
             </div>
           </div>
 
-          {/* Offline & Theme Controls */}
+          {/* PWA Install, Offline & Theme Controls */}
           <div className="grid grid-cols-2 sm:flex items-center gap-2 shrink-0">
+            <PWAInstallButton />
+
             <button
               type="button"
               onClick={() => setIsOfflineMode((v) => !v)}
-              className={`min-h-[40px] lg:min-h-[36px] px-3 py-1.5 rounded-xl lg:rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors ${
+              className={`min-h-[40px] lg:min-h-[36px] px-3 py-1.5 rounded-xl lg:rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
                 isOfflineMode
                   ? 'border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-300'
                   : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -722,7 +1080,7 @@ export default function App() {
               type="button"
               onClick={() => setIsDark((d) => !d)}
               aria-label={isDark ? 'Ganti ke mode terang' : 'Ganti ke mode gelap'}
-              className="min-h-[40px] lg:min-h-[36px] px-3 py-1.5 rounded-xl lg:rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+              className="min-h-[40px] lg:min-h-[36px] px-3 py-1.5 rounded-xl lg:rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
             >
               {isDark ? <Sun className="w-3.5 h-3.5 text-amber-400" /> : <Moon className="w-3.5 h-3.5 text-slate-600" />}
               {isDark ? 'Mode Terang' : 'Mode Gelap'}
@@ -740,6 +1098,10 @@ export default function App() {
         elapsedSeconds={elapsedSeconds}
         trailPosition={activeTrailPosition}
         snapshot={activeClimbSnapshot}
+        climbDirection={climbDirection}
+        onChangeClimbDirection={handleChangeClimbDirection}
+        batterySaverMode={batterySaverMode}
+        offTrackAlarm={offTrackAlarm}
         liveHeartRateBpm={liveHeartRateBpm}
         onStartOrResume={handleStartTracking}
         onPause={() => setIsTracking(false)}
@@ -757,7 +1119,7 @@ export default function App() {
           <MountainExplorer
             mountains={INDONESIAN_MOUNTAINS}
             selectedMountain={selectedMountain}
-            onSelectMountain={(m) => setSelectedMountainId(m.id)}
+            onSelectMountain={(m) => handleSelectMountain(m.id)}
             onSelectBasecamp={handleSelectBasecamp}
             selectedPost={selectedPost}
             onSelectPost={(p) => setSelectedPost(p)}
@@ -771,12 +1133,12 @@ export default function App() {
           <MapTrackingView
             mountains={INDONESIAN_MOUNTAINS}
             selectedMountain={selectedMountain}
-            onSelectMountain={(m) => setSelectedMountainId(m.id)}
+            onSelectMountain={(m) => handleSelectMountain(m.id)}
             onSelectBasecamp={handleSelectBasecamp}
             selectedPost={selectedPost}
             onSelectPost={setSelectedPost}
             mapEngine={mapEngine}
-            onChangeMapEngine={setMapEngine}
+            onChangeMapEngine={handleChangeMapEngine}
             isOfflineMode={isOfflineMode}
             onToggleOfflineMode={() => setIsOfflineMode((v) => !v)}
             offlinePacks={offlinePacks}
@@ -786,6 +1148,12 @@ export default function App() {
             isTracking={isTracking}
             trackingSource={trackingSource}
             onChangeTrackingSource={setTrackingSource}
+            climbDirection={climbDirection}
+            onChangeClimbDirection={handleChangeClimbDirection}
+            batterySaverMode={batterySaverMode}
+            offTrackAlarm={offTrackAlarm}
+            onToggleMuteOffTrackAlarm={handleToggleMuteOffTrackAlarm}
+            onTestOffTrackAlarm={handleTestOffTrackAlarm}
             onStartTracking={handleStartTracking}
             onPauseTracking={() => setIsTracking(false)}
             onResetTracking={handleResetTracking}
@@ -809,6 +1177,11 @@ export default function App() {
               setActiveTab('riwayat');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
+            trailRoute={activeTrailRoute}
+            customGpxRoute={customGpxRoute}
+            onClearCustomGpx={() => setCustomGpxRoute(null)}
+            storedGeoJson={activeStoredGeoJson}
+            trailLoading={trailLoading}
           />
         )}
 
@@ -882,14 +1255,14 @@ export default function App() {
       {/* Quiet Footer (Desktop) */}
       <footer className="hidden md:block border-t border-slate-200 dark:border-slate-800/80 py-5 px-6 text-xs text-slate-500 dark:text-slate-400">
         <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
-          <span>NusaPuncak · Panduan &amp; Navigasi Pendakian Gunung Indonesia</span>
+          <span>MountBlanc · Panduan &amp; Navigasi Pendakian Gunung Indonesia</span>
           <span>
             Patuhi aturan Taman Nasional &amp; bawa turun kembali seluruh sampah pendakian.
           </span>
         </div>
       </footer>
 
-      {/* Compact Mobile Bottom Navigation Bar (56px + 52px top = 108px <= 15% of 844px) */}
+      {/* Compact Mobile Bottom Navigation Bar */}
       <nav
         aria-label="Navigasi seluler"
         className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-[56px] pb-[env(safe-area-inset-bottom)] bg-white/95 dark:bg-[#0B0F14]/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 grid grid-cols-5"
@@ -901,7 +1274,7 @@ export default function App() {
               key={item.id}
               type="button"
               onClick={() => setActiveTab(item.id)}
-              className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-colors ${
+              className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
                 active
                   ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
                   : 'text-slate-500 dark:text-slate-400'
@@ -923,6 +1296,13 @@ export default function App() {
         isTracking={isTracking}
         trackingSource={trackingSource}
         onChangeTrackingSource={setTrackingSource}
+        climbDirection={climbDirection}
+        onChangeClimbDirection={handleChangeClimbDirection}
+        batterySaverMode={batterySaverMode}
+        onToggleBatterySaver={() => setBatterySaverMode((v) => !v)}
+        offTrackAlarm={offTrackAlarm}
+        onToggleMuteOffTrackAlarm={handleToggleMuteOffTrackAlarm}
+        onTestOffTrackAlarm={handleTestOffTrackAlarm}
         hikerCoords={hikerCoords}
         hikerElevationM={hikerElevationM}
         distanceTrackedKm={distanceTrackedKm}
@@ -933,7 +1313,7 @@ export default function App() {
         selectedPost={selectedPost}
         onSelectPost={setSelectedPost}
         mapEngine={mapEngine}
-        onChangeMapEngine={setMapEngine}
+        onChangeMapEngine={handleChangeMapEngine}
         isOfflineMode={isOfflineMode}
         onToggleOfflineMode={() => setIsOfflineMode((v) => !v)}
         canSaveTrack={recordedPoints.length >= 2}
@@ -948,6 +1328,10 @@ export default function App() {
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
         onOpenSos={() => setSosOpen(true)}
+        trailRoute={activeTrailRoute}
+        customGpxRoute={customGpxRoute}
+        storedGeoJson={activeStoredGeoJson}
+        trailLoading={trailLoading}
       />
 
       {/* Global Emergency SOS Modal */}
@@ -959,6 +1343,9 @@ export default function App() {
         currentElevationM={hikerElevationM}
         hikersCount={hikersCount}
       />
+
+      {/* PWA Airplane-Mode / Offline Status Indicator */}
+      <OfflineIndicator />
     </div>
   );
 }

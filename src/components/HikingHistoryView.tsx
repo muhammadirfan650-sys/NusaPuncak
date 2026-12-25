@@ -4,9 +4,13 @@ import {
   Award,
   Calendar,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Compass,
   FileDown,
+  Flag,
+  Gauge,
   Heart,
   MapPin,
   Mountain,
@@ -19,8 +23,14 @@ import {
   X,
 } from 'lucide-react';
 import { MountainInfo, SavedTrackSession, TrackSourceType } from '../types/hiking';
-import { calculateHistoryStats, matchMountainByCoordinates, parseGpxXml } from '../utils/garminGpx';
+import { calculateHistoryStats, matchMountainAndBasecampByGpx, parseGpxXml } from '../utils/garminGpx';
 import { formatStopwatch, generateGpxXml } from '../utils/hikingMath';
+import {
+  buildSessionPosReport,
+  formatClockWib,
+  formatPaceMinPerKm,
+  formatSegmentDuration,
+} from '../utils/hikingReport';
 
 interface HikingHistoryViewProps {
   mountains: MountainInfo[];
@@ -48,10 +58,15 @@ export const HikingHistoryView: React.FC<HikingHistoryViewProps> = ({
   const [filterSource, setFilterSource] = useState<'all' | TrackSourceType>('all');
   const [query, setQuery] = useState('');
   const [showManualForm, setShowManualForm] = useState(false);
+  const [expandedReportIds, setExpandedReportIds] = useState<Record<string, boolean>>({});
   const [importFeedback, setImportFeedback] = useState<{
     type: 'success' | 'error';
     message: string;
   } | null>(null);
+
+  const toggleReportExpand = (sessionId: string) => {
+    setExpandedReportIds((prev) => ({ ...prev, [sessionId]: !prev[sessionId] }));
+  };
 
   // Manual entry form state
   const [formMountainId, setFormMountainId] = useState(mountains[0]?.id ?? 'semeru');
@@ -132,9 +147,10 @@ export const HikingHistoryView: React.FC<HikingHistoryViewProps> = ({
     const elevationGainM = Math.max(100, maxElev - startElev);
     const avgHrNum = Number(formAvgHr);
 
-    const newSession: SavedTrackSession = {
+    const baseSession: SavedTrackSession = {
       id: `log-${Date.now()}`,
       mountainId: selectedFormMountain.id,
+      basecampId: bc?.id,
       mountainName: selectedFormMountain.name,
       routeName: bc?.routeLabel ?? selectedFormMountain.mainRoute,
       startedAt: new Date(`${formDate}T06:00:00`).toISOString(),
@@ -153,7 +169,14 @@ export const HikingHistoryView: React.FC<HikingHistoryViewProps> = ({
       notes: formNotes.trim() || undefined,
     };
 
+    const computedReport = buildSessionPosReport(baseSession, mountains);
+    const newSession: SavedTrackSession = {
+      ...baseSession,
+      posSplits: computedReport.segments,
+    };
+
     onAddSession(newSession);
+    setExpandedReportIds((prev) => ({ ...prev, [newSession.id]: true }));
     setShowManualForm(false);
     setFormNotes('');
     setFormAvgHr('');
@@ -171,33 +194,44 @@ export const HikingHistoryView: React.FC<HikingHistoryViewProps> = ({
     try {
       const xmlText = await file.text();
       const parsed = parseGpxXml(xmlText);
-      const matchedMountain = matchMountainByCoordinates(parsed.points[0], mountains);
+      const matched = matchMountainAndBasecampByGpx(parsed.points, mountains);
 
-      const session: SavedTrackSession = {
+      const baseSession: SavedTrackSession = {
         id: `gpx-${Date.now()}`,
-        mountainId: matchedMountain?.id ?? 'custom-gpx',
-        mountainName: matchedMountain?.name ?? parsed.name,
-        routeName: matchedMountain
-          ? `${matchedMountain.mainRoute} (Impor Garmin GPX)`
-          : `${file.name.replace(/\.gpx$/i, '')} · GPX`,
+        mountainId: matched?.mountain.id ?? 'custom-gpx',
+        basecampId: matched?.basecamp.id,
+        mountainName: matched?.mountain.name ?? parsed.name,
+        routeName: matched
+          ? `${matched.basecamp.routeLabel} (GPX: ${file.name.replace(/\.gpx$/i, '')})`
+          : `${file.name.replace(/\.gpx$/i, '')} · GPX Kustom`,
         startedAt: parsed.startedAt,
         durationSec: parsed.durationSec,
         distanceKm: parsed.distanceKm,
         elevationGainM: parsed.elevationGainM,
         maxElevationM: parsed.maxElevationM,
         points: parsed.points,
+        waypoints: parsed.waypoints,
         source: 'garmin-gpx',
-        summitReached: matchedMountain
-          ? parsed.maxElevationM >= matchedMountain.elevationM - 150
+        summitReached: matched
+          ? parsed.maxElevationM >= matched.mountain.elevationM - 150
           : true,
         avgHeartRateBpm: parsed.avgHeartRateBpm,
-        notes: `Diimpor dari ${file.name} (${parsed.points.length} titik GPS).`,
+        notes: `Diimpor dari ${file.name} (${parsed.points.length} titik GPS${
+          parsed.waypoints.length > 0 ? `, ${parsed.waypoints.length} waypoint` : ''
+        }).`,
+      };
+
+      const computedReport = buildSessionPosReport(baseSession, mountains);
+      const session: SavedTrackSession = {
+        ...baseSession,
+        posSplits: computedReport.segments,
       };
 
       onAddSession(session);
+      setExpandedReportIds((prev) => ({ ...prev, [session.id]: true }));
       setImportFeedback({
         type: 'success',
-        message: `File GPX "${file.name}" berhasil diimpor (${parsed.distanceKm} km, +${parsed.elevationGainM}m).`,
+        message: `File GPX "${file.name}" berhasil diimpor (${parsed.distanceKm} km, +${parsed.elevationGainM}m). Klik "Lihat di Peta" untuk melihat jalur akurat.`,
       });
     } catch (err) {
       setImportFeedback({
@@ -214,7 +248,7 @@ export const HikingHistoryView: React.FC<HikingHistoryViewProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `nusapuncak-${session.mountainId}-${session.id.slice(-4)}.gpx`;
+    a.download = `mountblanc-${session.mountainId}-${session.id.slice(-4)}.gpx`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -681,7 +715,7 @@ export const HikingHistoryView: React.FC<HikingHistoryViewProps> = ({
         </div>
       ) : (
         <div data-testid="history-entries-list" className="space-y-3">
-          {filteredSessions.map((session) => {
+          {filteredSessions.map((session, idx) => {
             const source: TrackSourceType = session.source ?? 'live-gps';
             const dateStr = new Date(session.startedAt).toLocaleDateString('id-ID', {
               day: 'numeric',
@@ -689,6 +723,11 @@ export const HikingHistoryView: React.FC<HikingHistoryViewProps> = ({
               year: 'numeric',
             });
             const hasTrack = session.points.length >= 2;
+            const report = buildSessionPosReport(session, mountains);
+            const isExpanded =
+              expandedReportIds[session.id] !== undefined
+                ? expandedReportIds[session.id]
+                : idx === 0;
 
             return (
               <article
@@ -763,8 +802,8 @@ export const HikingHistoryView: React.FC<HikingHistoryViewProps> = ({
                   </div>
                 </div>
 
-                {/* Metrics Strip */}
-                <dl className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-2.5 pt-3 border-t border-slate-100 dark:border-slate-800/80 font-mono tabular-nums text-xs">
+                {/* Primary Metrics Strip */}
+                <dl className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2.5 pt-3 border-t border-slate-100 dark:border-slate-800/80 font-mono tabular-nums text-xs">
                   <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#0D131A]">
                     <dt className="text-[11px] font-sans text-slate-500 dark:text-slate-400">
                       Jarak Tempuh
@@ -798,34 +837,274 @@ export const HikingHistoryView: React.FC<HikingHistoryViewProps> = ({
                       {formatStopwatch(session.durationSec)}
                     </dd>
                   </div>
-                  {(session.avgHeartRateBpm || session.partySize) && (
-                    <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#0D131A]">
-                      <dt className="text-[11px] font-sans text-slate-500 dark:text-slate-400 flex items-center gap-1">
-                        {session.avgHeartRateBpm ? (
-                          <>
-                            <Heart className="w-3 h-3 text-rose-500" />
-                            Rata-rata HR
-                          </>
-                        ) : (
-                          <>
-                            <Users className="w-3 h-3" />
-                            Tim Pendaki
-                          </>
-                        )}
-                      </dt>
-                      <dd className="text-sm font-bold text-slate-900 dark:text-slate-100 mt-0.5">
-                        {session.avgHeartRateBpm
-                          ? `${session.avgHeartRateBpm} bpm`
-                          : `${session.partySize} orang`}
-                      </dd>
-                    </div>
-                  )}
+                  <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#0D131A]">
+                    <dt className="text-[11px] font-sans text-slate-500 dark:text-slate-400 flex items-center gap-1">
+                      <Gauge className="w-3 h-3 text-sky-500" />
+                      Pace / Kec.
+                    </dt>
+                    <dd className="text-sm font-bold text-slate-900 dark:text-slate-100 mt-0.5">
+                      {report.avgSpeedKmh !== null ? `${report.avgSpeedKmh} km/j` : '—'}
+                    </dd>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#0D131A]">
+                    <dt className="text-[11px] font-sans text-slate-500 dark:text-slate-400 flex items-center gap-1">
+                      {session.avgHeartRateBpm ? (
+                        <>
+                          <Heart className="w-3 h-3 text-rose-500" />
+                          Rata-rata HR
+                        </>
+                      ) : report.climbRateMPerHour !== null ? (
+                        <>
+                          <TrendingUp className="w-3 h-3 text-emerald-500" />
+                          Laju Tanjakan
+                        </>
+                      ) : (
+                        <>
+                          <Users className="w-3 h-3" />
+                          Tim Pendaki
+                        </>
+                      )}
+                    </dt>
+                    <dd className="text-sm font-bold text-slate-900 dark:text-slate-100 mt-0.5">
+                      {session.avgHeartRateBpm
+                        ? `${session.avgHeartRateBpm} bpm`
+                        : report.climbRateMPerHour !== null
+                        ? `${report.climbRateMPerHour} m/j`
+                        : `${session.partySize ?? 1} org`}
+                    </dd>
+                  </div>
                 </dl>
 
                 {session.notes && (
                   <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed bg-slate-50/80 dark:bg-[#0D131A] px-3 py-2 rounded-xl border border-slate-100 dark:border-slate-800/70">
                     {session.notes}
                   </p>
+                )}
+
+                {/* Expandable Detailed Pos-by-Pos Split Report */}
+                {report.segments.length > 0 && (
+                  <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80">
+                    <button
+                      type="button"
+                      onClick={() => toggleReportExpand(session.id)}
+                      aria-expanded={isExpanded}
+                      data-testid={`toggle-pos-report-${session.id}`}
+                      className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#0D131A] hover:bg-slate-100 dark:hover:bg-slate-800/80 border border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-2 text-xs font-semibold text-slate-800 dark:text-slate-100 transition-colors"
+                    >
+                      <span className="inline-flex items-center gap-2 min-w-0">
+                        <Flag className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                        <span className="truncate">
+                          Laporan Detail Per Pos ({report.segments.length} segmen ·{' '}
+                          {report.postsPassedCount}/{report.totalRoutePostsCount} pos)
+                        </span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 shrink-0">
+                        <span className="hidden sm:inline">
+                          {isExpanded ? 'Sembunyikan' : 'Lihat Rincian'}
+                        </span>
+                        {isExpanded ? (
+                          <ChevronUp className="w-4 h-4" />
+                        ) : (
+                          <ChevronDown className="w-4 h-4" />
+                        )}
+                      </span>
+                    </button>
+
+                    {isExpanded && (
+                      <div
+                        data-testid={`pos-report-panel-${session.id}`}
+                        className="mt-3 space-y-3"
+                      >
+                        {/* Performance Highlights */}
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-mono tabular-nums">
+                          <div className="px-3 py-2 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B1016]">
+                            <span className="font-sans text-slate-500 dark:text-slate-400 block">
+                              Pace Rata-rata
+                            </span>
+                            <strong className="text-xs sm:text-sm text-slate-900 dark:text-white">
+                              {formatPaceMinPerKm(report.avgPaceMinPerKm)}
+                            </strong>
+                          </div>
+                          <div className="px-3 py-2 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B1016]">
+                            <span className="font-sans text-slate-500 dark:text-slate-400 block">
+                              Laju Tanjakan
+                            </span>
+                            <strong className="text-xs sm:text-sm text-emerald-600 dark:text-emerald-400">
+                              {report.climbRateMPerHour !== null
+                                ? `${report.climbRateMPerHour} m/jam`
+                                : '—'}
+                            </strong>
+                          </div>
+                          <div className="px-3 py-2 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B1016]">
+                            <span className="font-sans text-slate-500 dark:text-slate-400 block">
+                              Pos Tertinggi
+                            </span>
+                            <strong className="font-sans text-xs text-slate-900 dark:text-white block truncate">
+                              {report.highestPostName}
+                            </strong>
+                          </div>
+                          <div className="px-3 py-2 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B1016]">
+                            <span className="font-sans text-slate-500 dark:text-slate-400 block">
+                              Tanjakan Terberat
+                            </span>
+                            <strong className="font-sans text-xs text-amber-600 dark:text-amber-300 block truncate">
+                              {report.steepestSegment
+                                ? `${report.steepestSegment.toPostName} (+${report.steepestSegment.elevationGainM}m)`
+                                : '—'}
+                            </strong>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                          <span>Rincian perjalanan tiap segmen antar pos</span>
+                          <span className="font-mono">
+                            {report.isEstimatedSplits
+                              ? 'Estimasi proporsional jalur'
+                              : 'Terekam GPS / timestamp'}
+                          </span>
+                        </div>
+
+                        {/* Desktop Table View */}
+                        <div className="hidden sm:block overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+                          <table className="w-full text-left border-collapse text-xs">
+                            <thead>
+                              <tr className="bg-slate-50 dark:bg-[#0D131A] border-b border-slate-200 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400">
+                                <th className="py-2.5 px-3 font-semibold">Segmen Pos</th>
+                                <th className="py-2.5 px-2.5 font-semibold text-right">Jam Tiba</th>
+                                <th className="py-2.5 px-2.5 font-semibold text-right">Waktu</th>
+                                <th className="py-2.5 px-2.5 font-semibold text-right">Jarak</th>
+                                <th className="py-2.5 px-2.5 font-semibold text-right">Elevasi</th>
+                                <th className="py-2.5 px-3 font-semibold text-right">Pace / Kec.</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 font-mono tabular-nums">
+                              {report.segments.map((seg, sIdx) => (
+                                <tr
+                                  key={`${seg.fromPostId}-${seg.toPostId}-${sIdx}`}
+                                  className={
+                                    seg.isSummit
+                                      ? 'bg-amber-500/8 dark:bg-amber-500/10'
+                                      : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/30'
+                                  }
+                                >
+                                  <td className="py-2.5 px-3 font-sans">
+                                    <p className="font-semibold text-slate-900 dark:text-slate-100">
+                                      {seg.fromPostName} → {seg.toPostName}
+                                    </p>
+                                    <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                                      {seg.fromElevationM.toLocaleString('id-ID')}m →{' '}
+                                      {seg.toElevationM.toLocaleString('id-ID')} mdpl
+                                      {seg.isSummit ? ' · ▲ Puncak' : ''}
+                                    </p>
+                                  </td>
+                                  <td className="py-2.5 px-2.5 text-right text-slate-700 dark:text-slate-300">
+                                    {formatClockWib(seg.arrivalTimeIso)}
+                                  </td>
+                                  <td className="py-2.5 px-2.5 text-right">
+                                    <p className="font-semibold text-slate-900 dark:text-slate-100">
+                                      {formatSegmentDuration(seg.durationSec)}
+                                    </p>
+                                    <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                                      Σ {formatStopwatch(seg.cumulativeDurationSec)}
+                                    </p>
+                                  </td>
+                                  <td className="py-2.5 px-2.5 text-right">
+                                    <p className="font-semibold text-slate-900 dark:text-slate-100">
+                                      {seg.distanceKm.toFixed(2)} km
+                                    </p>
+                                    <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                                      Σ {seg.cumulativeDistanceKm.toFixed(2)} km
+                                    </p>
+                                  </td>
+                                  <td className="py-2.5 px-2.5 text-right">
+                                    <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                                      +{seg.elevationGainM} m
+                                    </span>
+                                    {seg.elevationLossM > 0 && (
+                                      <span className="block text-[10px] text-slate-500 dark:text-slate-400">
+                                        -{seg.elevationLossM} m
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="py-2.5 px-3 text-right">
+                                    <p className="font-semibold text-slate-900 dark:text-slate-100">
+                                      {formatPaceMinPerKm(seg.paceMinPerKm)}
+                                    </p>
+                                    <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                                      {seg.speedKmh !== null ? `${seg.speedKmh} km/j` : '—'}
+                                    </p>
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+
+                        {/* Mobile Stacked Segment Cards */}
+                        <div className="sm:hidden space-y-2">
+                          {report.segments.map((seg, sIdx) => (
+                            <div
+                              key={`mob-${seg.fromPostId}-${seg.toPostId}-${sIdx}`}
+                              className={`p-3 rounded-xl border text-xs space-y-2 ${
+                                seg.isSummit
+                                  ? 'border-amber-500/40 bg-amber-500/10'
+                                  : 'border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-[#0D131A]'
+                              }`}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <p className="font-semibold text-slate-900 dark:text-white leading-snug">
+                                    {seg.fromPostName} → {seg.toPostName}
+                                  </p>
+                                  <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                                    {seg.fromElevationM.toLocaleString('id-ID')}m →{' '}
+                                    {seg.toElevationM.toLocaleString('id-ID')} mdpl
+                                  </p>
+                                </div>
+                                <span className="text-[11px] font-mono font-semibold text-slate-600 dark:text-slate-300 shrink-0">
+                                  {formatClockWib(seg.arrivalTimeIso)}
+                                </span>
+                              </div>
+                              <div className="grid grid-cols-4 gap-1.5 pt-2 border-t border-slate-200/70 dark:border-slate-800 font-mono tabular-nums text-[11px]">
+                                <div>
+                                  <span className="font-sans text-[10px] text-slate-500 dark:text-slate-400 block">
+                                    Waktu
+                                  </span>
+                                  <strong className="text-slate-900 dark:text-white">
+                                    {formatSegmentDuration(seg.durationSec)}
+                                  </strong>
+                                </div>
+                                <div>
+                                  <span className="font-sans text-[10px] text-slate-500 dark:text-slate-400 block">
+                                    Jarak
+                                  </span>
+                                  <strong className="text-slate-900 dark:text-white">
+                                    {seg.distanceKm.toFixed(2)} km
+                                  </strong>
+                                </div>
+                                <div>
+                                  <span className="font-sans text-[10px] text-slate-500 dark:text-slate-400 block">
+                                    Naik
+                                  </span>
+                                  <strong className="text-emerald-600 dark:text-emerald-400">
+                                    +{seg.elevationGainM}m
+                                  </strong>
+                                </div>
+                                <div>
+                                  <span className="font-sans text-[10px] text-slate-500 dark:text-slate-400 block">
+                                    Pace
+                                  </span>
+                                  <strong className="text-slate-900 dark:text-white">
+                                    {seg.speedKmh !== null ? `${seg.speedKmh}k/j` : '—'}
+                                  </strong>
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 )}
               </article>
             );

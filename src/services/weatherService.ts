@@ -1,7 +1,7 @@
 import { MountainInfo, MountainWeatherData } from '../types/hiking';
 import { assessHypothermiaRisk, estimateSummitTemperatureC } from '../utils/hikingMath';
 
-const WEATHER_CACHE_PREFIX = 'nusapuncak_weather_v1_';
+const WEATHER_CACHE_PREFIX = 'mountblanc_weather_v2_';
 
 export function getCachedWeather(mountainId: string): MountainWeatherData | null {
   try {
@@ -104,20 +104,12 @@ export async function fetchMountainWeather(
       mountainId: mountain.id,
     });
     const res = await fetch(`/api/weather?${params.toString()}`);
-    if (res.status === 429) {
-      window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
-      return buildLocalOfflineWeather(mountain);
-    }
     if (!res.ok) {
       return buildLocalOfflineWeather(mountain);
     }
     const payload = (await res.json()) as {
-      quotaExceeded?: boolean;
       weather?: MountainWeatherData;
     };
-    if (payload.quotaExceeded) {
-      window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
-    }
     if (payload.weather) {
       saveCachedWeather(payload.weather);
       return payload.weather;

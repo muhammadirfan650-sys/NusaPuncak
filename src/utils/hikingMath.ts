@@ -1,4 +1,5 @@
 import {
+  ClimbDirection,
   Coordinates,
   EmergencyCondition,
   HikingPost,
@@ -126,60 +127,304 @@ export function bearingToCompassLabel(deg: number): string {
   return labels[idx];
 }
 
+export interface TrailVertex {
+  lat: number;
+  lng: number;
+  elevationM: number;
+  cumulativeKm: number;
+  segmentIndex: number;
+  segmentRatio: number;
+}
+
 /**
- * Finds the nearest hiking post, projected point on the official trail polyline,
+ * Aligns intermediate approximate Pos coordinates onto a real mapped OSM/GPX hiking footpath
+ * so waypoint pins sit accurately on the real mountain trail rather than floating in adjacent valleys.
+ * Basecamp (index 0) and Summit (last index) stay anchored to their real coordinates (or start/end of trail if close).
+ */
+export function alignPostsToTrail(
+  posts: HikingPost[],
+  realTrailCoords?: Coordinates[] | null
+): HikingPost[] {
+  if (!realTrailCoords || realTrailCoords.length < 2 || posts.length < 2) {
+    return posts;
+  }
+
+  // Compute cumulative distance along realTrailCoords
+  const cumKm: number[] = [0];
+  for (let i = 1; i < realTrailCoords.length; i++) {
+    cumKm.push(cumKm[i - 1] + haversineDistanceKm(realTrailCoords[i - 1], realTrailCoords[i]));
+  }
+  const totalRealKm = cumKm[cumKm.length - 1];
+  if (totalRealKm < 0.1) return posts;
+
+  const totalCatalogKm = Math.max(0.1, posts[posts.length - 1].cumulativeKm);
+
+  const sampleAtDistKm = (targetKm: number): Coordinates => {
+    const clamped = Math.max(0, Math.min(totalRealKm, targetKm));
+    for (let i = 0; i < cumKm.length - 1; i++) {
+      if (clamped >= cumKm[i] && clamped <= cumKm[i + 1]) {
+        const span = cumKm[i + 1] - cumKm[i] || 1;
+        const ratio = (clamped - cumKm[i]) / span;
+        return {
+          lat: Number(
+            (realTrailCoords[i].lat + (realTrailCoords[i + 1].lat - realTrailCoords[i].lat) * ratio).toFixed(6)
+          ),
+          lng: Number(
+            (realTrailCoords[i].lng + (realTrailCoords[i + 1].lng - realTrailCoords[i].lng) * ratio).toFixed(6)
+          ),
+        };
+      }
+    }
+    return { ...realTrailCoords[realTrailCoords.length - 1] };
+  };
+
+  let lastMatchedKm = 0;
+
+  return posts.map((post, idx) => {
+    if (idx === 0) {
+      const startDist = haversineDistanceKm(post.coordinates, realTrailCoords[0]);
+      if (startDist <= 0.2) {
+        return { ...post, coordinates: { ...realTrailCoords[0] } };
+      }
+      return post;
+    }
+
+    if (idx === posts.length - 1) {
+      const endCoord = realTrailCoords[realTrailCoords.length - 1];
+      const endDist = haversineDistanceKm(post.coordinates, endCoord);
+      if (endDist <= 0.25) {
+        return { ...post, coordinates: { ...endCoord } };
+      }
+      return post;
+    }
+
+    // Check if the post's existing coordinate is already close to the real OSM footpath
+    let bestDistKm = Infinity;
+    let bestIdx = 0;
+    for (let i = 0; i < realTrailCoords.length; i++) {
+      if (cumKm[i] < lastMatchedKm) continue;
+      const d = haversineDistanceKm(post.coordinates, realTrailCoords[i]);
+      if (d < bestDistKm) {
+        bestDistKm = d;
+        bestIdx = i;
+      }
+    }
+
+    if (bestDistKm <= 0.18 && cumKm[bestIdx] > lastMatchedKm && cumKm[bestIdx] < totalRealKm) {
+      lastMatchedKm = cumKm[bestIdx];
+      return {
+        ...post,
+        coordinates: {
+          lat: Number(realTrailCoords[bestIdx].lat.toFixed(6)),
+          lng: Number(realTrailCoords[bestIdx].lng.toFixed(6)),
+        },
+      };
+    }
+
+    // Otherwise place proportionally along the real trail by cumulative distance ratio
+    const frac = Math.max(0.05, Math.min(0.96, post.cumulativeKm / totalCatalogKm));
+    const targetKm = Math.max(lastMatchedKm + 0.05, frac * totalRealKm);
+    lastMatchedKm = Math.min(totalRealKm - 0.05, targetKm);
+    return {
+      ...post,
+      coordinates: sampleAtDistKm(lastMatchedKm),
+    };
+  });
+}
+
+/**
+ * Builds the official trail polyline vertices.
+ * - When real mapped OSM/GPX trail coordinates are provided, follows the real footpath strictly
+ *   without inventing fake zig-zags, computing cumulative distance and smoothly interpolated elevation.
+ * - When real trail coordinates are unavailable (e.g. offline before download or unmapped route),
+ *   returns an honest straight Pos-to-Pos guide line (never synthetic off-trail zig-zags).
+ */
+export function buildRealisticTrailPath(
+  posts: HikingPost[],
+  realTrailCoords?: Coordinates[] | null
+): TrailVertex[] {
+  if (posts.length === 0) return [];
+  if (posts.length === 1) {
+    return [
+      {
+        lat: posts[0].coordinates.lat,
+        lng: posts[0].coordinates.lng,
+        elevationM: posts[0].elevationM,
+        cumulativeKm: posts[0].cumulativeKm,
+        segmentIndex: 0,
+        segmentRatio: 0,
+      },
+    ];
+  }
+
+  // 1. Real OpenStreetMap or user GPX footpath coordinates
+  if (realTrailCoords && realTrailCoords.length >= 2) {
+    const cumRealKm: number[] = [0];
+    for (let i = 1; i < realTrailCoords.length; i++) {
+      cumRealKm.push(
+        cumRealKm[i - 1] + haversineDistanceKm(realTrailCoords[i - 1], realTrailCoords[i])
+      );
+    }
+    const totalRealKm = Math.max(0.01, cumRealKm[cumRealKm.length - 1]);
+    const totalCatalogKm = Math.max(0.01, posts[posts.length - 1].cumulativeKm);
+
+    return realTrailCoords.map((pt, idx) => {
+      const ratioOverall = cumRealKm[idx] / totalRealKm;
+      const catalogKm = ratioOverall * totalCatalogKm;
+
+      // Determine matching Pos segment for smooth elevation & progress tracking
+      let segIdx = posts.length - 2;
+      let segRatio = 1;
+      for (let s = 0; s < posts.length - 1; s++) {
+        if (catalogKm >= posts[s].cumulativeKm && catalogKm <= posts[s + 1].cumulativeKm) {
+          segIdx = s;
+          const segSpan = posts[s + 1].cumulativeKm - posts[s].cumulativeKm || 1;
+          segRatio = Math.max(0, Math.min(1, (catalogKm - posts[s].cumulativeKm) / segSpan));
+          break;
+        }
+      }
+
+      const pA = posts[segIdx];
+      const pB = posts[Math.min(posts.length - 1, segIdx + 1)];
+      const elev = Math.round(pA.elevationM + (pB.elevationM - pA.elevationM) * segRatio);
+
+      return {
+        lat: Number(pt.lat.toFixed(6)),
+        lng: Number(pt.lng.toFixed(6)),
+        elevationM: elev,
+        cumulativeKm: Number(cumRealKm[idx].toFixed(3)),
+        segmentIndex: segIdx,
+        segmentRatio: segRatio,
+      };
+    });
+  }
+
+  // 2. Honest Pos-to-Pos direct guide line (zero synthetic zig-zags)
+  const vertices: TrailVertex[] = [];
+  for (let i = 0; i < posts.length - 1; i++) {
+    const pA = posts[i];
+    const pB = posts[i + 1];
+    const segDistKm = Math.max(0.05, haversineDistanceKm(pA.coordinates, pB.coordinates));
+    const steps = Math.max(2, Math.min(8, Math.ceil(segDistKm * 3)));
+    const startStep = i === 0 ? 0 : 1;
+
+    for (let s = startStep; s <= steps; s++) {
+      const t = s / steps;
+      vertices.push({
+        lat: Number((pA.coordinates.lat + (pB.coordinates.lat - pA.coordinates.lat) * t).toFixed(6)),
+        lng: Number((pA.coordinates.lng + (pB.coordinates.lng - pA.coordinates.lng) * t).toFixed(6)),
+        elevationM: Math.round(pA.elevationM + (pB.elevationM - pA.elevationM) * t),
+        cumulativeKm: Number(
+          (pA.cumulativeKm + (pB.cumulativeKm - pA.cumulativeKm) * t).toFixed(3)
+        ),
+        segmentIndex: i,
+        segmentRatio: t,
+      });
+    }
+  }
+
+  return vertices;
+}
+
+/**
+ * Finds the nearest hiking post, projected point on the active trail polyline (real OSM/GPX or Pos guide),
  * off-track deviation in meters, compass bearing back to trail / to next post, and progress %.
  */
 export function evaluateTrailPosition(
   current: Coordinates,
   posts: HikingPost[],
-  offTrackThresholdKm = 0.25
+  offTrackThresholdKm = 0.06,
+  realTrailCoords?: Coordinates[] | null,
+  direction: ClimbDirection = 'naik'
 ): TrailPositionStatus {
-  let nearestPost = posts[0];
+  const effectivePosts = alignPostsToTrail(posts, realTrailCoords);
+  let nearestPost = effectivePosts[0];
   let nearestIndex = 0;
-  let minDist = haversineDistanceKm(current, posts[0].coordinates);
+  let minDist = haversineDistanceKm(current, effectivePosts[0].coordinates);
 
-  for (let i = 1; i < posts.length; i++) {
-    const d = haversineDistanceKm(current, posts[i].coordinates);
+  for (let i = 1; i < effectivePosts.length; i++) {
+    const d = haversineDistanceKm(current, effectivePosts[i].coordinates);
     if (d < minDist) {
       minDist = d;
-      nearestPost = posts[i];
+      nearestPost = effectivePosts[i];
       nearestIndex = i;
     }
   }
 
+  const trailPath = buildRealisticTrailPath(effectivePosts, realTrailCoords);
+  const totalPathKm = Math.max(
+    0.01,
+    trailPath[trailPath.length - 1]?.cumulativeKm ||
+      effectivePosts[effectivePosts.length - 1]?.cumulativeKm ||
+      1
+  );
+
   let minSegmentDist = minDist;
   let nearestTrailPoint: Coordinates = { ...nearestPost.coordinates };
-  let projectedKm = nearestPost.cumulativeKm;
-  let bestSegmentIndex = Math.min(nearestIndex, Math.max(0, posts.length - 2));
+  let projectedKm =
+    (nearestPost.cumulativeKm /
+      Math.max(0.01, effectivePosts[effectivePosts.length - 1]?.cumulativeKm || 1)) *
+    totalPathKm;
+  let bestSegmentIndex = Math.min(nearestIndex, Math.max(0, effectivePosts.length - 2));
 
-  for (let i = 0; i < posts.length - 1; i++) {
-    const seg = projectPointToSegment(current, posts[i].coordinates, posts[i + 1].coordinates);
+  for (let i = 0; i < trailPath.length - 1; i++) {
+    const vA = trailPath[i];
+    const vB = trailPath[i + 1];
+    const seg = projectPointToSegment(current, vA, vB);
     if (seg.distanceKm < minSegmentDist) {
       minSegmentDist = seg.distanceKm;
       nearestTrailPoint = seg.projected;
-      bestSegmentIndex = i;
-      const segSpanKm = posts[i + 1].cumulativeKm - posts[i].cumulativeKm;
-      projectedKm = posts[i].cumulativeKm + seg.t * segSpanKm;
+      bestSegmentIndex = vB.segmentIndex;
+      projectedKm = vA.cumulativeKm + seg.t * (vB.cumulativeKm - vA.cumulativeKm);
     }
   }
 
-  const nextPost =
-    posts.length > 1
-      ? bestSegmentIndex + 1 < posts.length
-        ? posts[bestSegmentIndex + 1]
-        : null
-      : null;
+  // If the hiker is right at a Pos (<= 15m), preserve the exact Pos segment progression
+  if (minDist <= 0.015) {
+    minSegmentDist = minDist;
+    nearestTrailPoint = { ...nearestPost.coordinates };
+    projectedKm =
+      (nearestPost.cumulativeKm /
+        Math.max(0.01, effectivePosts[effectivePosts.length - 1]?.cumulativeKm || 1)) *
+      totalPathKm;
+    bestSegmentIndex = Math.min(nearestIndex, Math.max(0, effectivePosts.length - 2));
+  }
+
+  let nextPost: HikingPost | null = null;
+  if (effectivePosts.length > 1) {
+    if (direction === 'turun') {
+      // Descending back to Basecamp (index 0)
+      if (nearestIndex === 0 && minDist <= 0.03) {
+        nextPost = null;
+      } else if (minDist <= 0.02 && nearestIndex > 0) {
+        nextPost = effectivePosts[nearestIndex - 1];
+      } else {
+        // Heading downward from bestSegmentIndex (which lies between bestSegmentIndex and bestSegmentIndex + 1)
+        nextPost = effectivePosts[Math.max(0, bestSegmentIndex)];
+      }
+    } else {
+      // Ascending toward Summit (last index)
+      nextPost =
+        nearestIndex === effectivePosts.length - 1 && minDist <= 0.03
+          ? null
+          : bestSegmentIndex + 1 < effectivePosts.length
+          ? effectivePosts[bestSegmentIndex + 1]
+          : null;
+    }
+  }
+
   const distanceToNextKm = nextPost ? haversineDistanceKm(current, nextPost.coordinates) : null;
   const bearingToTrailDeg = calculateBearingDegrees(current, nearestTrailPoint);
   const bearingToNextPostDeg = nextPost
     ? calculateBearingDegrees(current, nextPost.coordinates)
     : null;
-  const totalKm = posts[posts.length - 1]?.cumulativeKm || 1;
-  const trailProgressPercent = Math.max(
+
+  const rawAscentPercent = Math.max(
     0,
-    Math.min(100, Math.round((projectedKm / totalKm) * 100))
+    Math.min(100, Math.round((projectedKm / totalPathKm) * 100))
   );
+  const trailProgressPercent =
+    direction === 'turun' ? Math.max(0, Math.min(100, 100 - rawAscentPercent)) : rawAscentPercent;
 
   return {
     nearestPost,
@@ -223,57 +468,72 @@ function projectPointToSegment(
 }
 
 /**
- * Interpolates a simulated hiker coordinate and elevation along the trail posts for progress in [0, 1].
+ * Interpolates a simulated hiker coordinate and elevation along the active trail path for progress in [0, 1].
  */
 export function interpolateTrailProgress(
   posts: HikingPost[],
-  progress: number
+  progress: number,
+  realTrailCoords?: Coordinates[] | null
 ): { coordinates: Coordinates; elevationM: number; cumulativeKm: number } {
   if (posts.length === 0) {
     return { coordinates: { lat: 0, lng: 0 }, elevationM: 0, cumulativeKm: 0 };
   }
+  const effectivePosts = alignPostsToTrail(posts, realTrailCoords);
   const clamped = Math.max(0, Math.min(1, progress));
-  if (posts.length === 1 || clamped === 0) {
+  const trailPath = buildRealisticTrailPath(effectivePosts, realTrailCoords);
+  const totalKm = Math.max(
+    0.01,
+    trailPath[trailPath.length - 1]?.cumulativeKm ||
+      effectivePosts[effectivePosts.length - 1].cumulativeKm ||
+      1
+  );
+
+  if (effectivePosts.length === 1 || clamped === 0) {
+    const first = trailPath[0] || {
+      lat: effectivePosts[0].coordinates.lat,
+      lng: effectivePosts[0].coordinates.lng,
+      elevationM: effectivePosts[0].elevationM,
+      cumulativeKm: 0,
+    };
     return {
-      coordinates: { ...posts[0].coordinates },
-      elevationM: posts[0].elevationM,
-      cumulativeKm: posts[0].cumulativeKm,
+      coordinates: { lat: first.lat, lng: first.lng },
+      elevationM: first.elevationM,
+      cumulativeKm: Number(first.cumulativeKm.toFixed(2)),
     };
   }
   if (clamped === 1) {
-    const last = posts[posts.length - 1];
+    const last = trailPath[trailPath.length - 1];
     return {
-      coordinates: { ...last.coordinates },
+      coordinates: { lat: last.lat, lng: last.lng },
       elevationM: last.elevationM,
-      cumulativeKm: last.cumulativeKm,
+      cumulativeKm: Number(last.cumulativeKm.toFixed(2)),
     };
   }
 
-  const totalKm = posts[posts.length - 1].cumulativeKm || 1;
   const targetKm = clamped * totalKm;
 
-  for (let i = 0; i < posts.length - 1; i++) {
-    const pA = posts[i];
-    const pB = posts[i + 1];
-    if (targetKm >= pA.cumulativeKm && targetKm <= pB.cumulativeKm) {
-      const segSpan = pB.cumulativeKm - pA.cumulativeKm || 1;
-      const ratio = (targetKm - pA.cumulativeKm) / segSpan;
+  for (let i = 0; i < trailPath.length - 1; i++) {
+    const vA = trailPath[i];
+    const vB = trailPath[i + 1];
+    if (targetKm >= vA.cumulativeKm && targetKm <= vB.cumulativeKm) {
+      const segSpan = vB.cumulativeKm - vA.cumulativeKm || 1;
+      const ratio = (targetKm - vA.cumulativeKm) / segSpan;
       return {
         coordinates: {
-          lat: pA.coordinates.lat + (pB.coordinates.lat - pA.coordinates.lat) * ratio,
-          lng: pA.coordinates.lng + (pB.coordinates.lng - pA.coordinates.lng) * ratio,
+          lat: vA.lat + (vB.lat - vA.lat) * ratio,
+          lng: vA.lng + (vB.lng - vA.lng) * ratio,
         },
-        elevationM: Math.round(pA.elevationM + (pB.elevationM - pA.elevationM) * ratio),
+        elevationM: Math.round(vA.elevationM + (vB.elevationM - vA.elevationM) * ratio),
         cumulativeKm: Number(targetKm.toFixed(2)),
       };
     }
   }
 
-  const last = posts[posts.length - 1];
+  const last = trailPath[trailPath.length - 1];
   return {
-    coordinates: { ...last.coordinates },
+    coordinates: { lat: last.lat, lng: last.lng },
     elevationM: last.elevationM,
-    cumulativeKm: last.cumulativeKm,
+    cumulativeKm: Number(last.cumulativeKm.toFixed(2)),
   };
 }
 
@@ -409,6 +669,29 @@ export function formatCoordinateDMS(value: number, isLat: boolean): string {
 }
 
 /**
+ * Builds an ultra-light single-SMS (<160 chars) coordinate payload optimized for weak 2G cellular signals.
+ */
+export function buildCompactSmsCoordinates(params: {
+  mountainName: string;
+  routeName: string;
+  nearestPostName: string;
+  coordinates: Coordinates;
+  elevationM: number;
+  condition?: EmergencyCondition;
+  timestampMs?: number;
+}): string {
+  const latStr = params.coordinates.lat.toFixed(5);
+  const lngStr = params.coordinates.lng.toFixed(5);
+  const d = new Date(params.timestampMs ?? Date.now());
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  const condPart = params.condition ? ` [${params.condition}]` : '';
+  return `SOS MOUNTBLANC${condPart}: ${params.mountainName} (${params.routeName}), dekat ${params.nearestPostName}. GPS: ${latStr},${lngStr} | ${Math.round(
+    params.elevationM
+  )} mdpl | ${hh}:${mm}`;
+}
+
+/**
  * Builds a structured Indonesian SAR emergency SMS/WhatsApp message.
  */
 export function buildSosMessage(params: {
@@ -427,7 +710,7 @@ export function buildSosMessage(params: {
   const dmsLng = formatCoordinateDMS(params.coordinates.lng, false);
 
   return [
-    `[SOS DARURAT PENDAKIAN - NUSAPUNCAK]`,
+    `[SOS DARURAT PENDAKIAN - MOUNTBLANC]`,
     `Kondisi: ${params.condition}`,
     `Lokasi: ${params.mountain.name} (${params.mountain.mainRoute})`,
     `Pos Terdekat: ${params.nearestPostName}`,
@@ -435,7 +718,7 @@ export function buildSosMessage(params: {
     `Elevasi: ${Math.round(params.elevationM)} mdpl`,
     `Pelapor: ${params.hikerName.trim() || 'Pendaki'} (${params.partySize} orang)`,
     params.note.trim() ? `Catatan: ${params.note.trim()}` : null,
-    `Peta: https://maps.google.com/?q=${latStr},${lngStr}`,
+    `Peta OSM: https://www.openstreetmap.org/?mlat=${latStr}&mlon=${lngStr}#map=16/${latStr}/${lngStr}`,
   ]
     .filter(Boolean)
     .join('\n');
@@ -460,7 +743,7 @@ export function generateGpxXml(
     .join('\n');
 
   return `<?xml version="1.0" encoding="UTF-8"?>
-<gpx version="1.1" creator="NusaPuncak" xmlns="http://www.topografix.com/GPX/1/1">
+<gpx version="1.1" creator="MountBlanc" xmlns="http://www.topografix.com/GPX/1/1">
   <trk>
     <name>${safeName}</name>
     <trkseg>

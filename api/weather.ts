@@ -15,19 +15,6 @@ function firstParam(value: string | string[] | undefined): string {
   return value ?? '';
 }
 
-function mapGoogleCondition(type?: string): { code: ConditionCode; text: string } {
-  const t = (type || '').toUpperCase();
-  if (t.includes('THUNDER') || t.includes('STORM')) return { code: 'storm', text: 'Badai Petir' };
-  if (t.includes('RAIN') || t.includes('DRIZZLE') || t.includes('SHOWER'))
-    return { code: 'rain', text: 'Hujan Pegunungan' };
-  if (t.includes('FOG') || t.includes('MIST') || t.includes('HAZE'))
-    return { code: 'fog', text: 'Berkabut Tebal' };
-  if (t.includes('PARTLY') || t.includes('MOSTLY_CLEAR'))
-    return { code: 'partly-cloudy', text: 'Cerah Berawan' };
-  if (t.includes('CLOUD') || t.includes('OVERCAST')) return { code: 'cloudy', text: 'Berawan' };
-  return { code: 'clear', text: 'Cerah' };
-}
-
 function mapWmoCondition(wmo: number): { code: ConditionCode; text: string } {
   if (wmo >= 95) return { code: 'storm', text: 'Badai Petir' };
   if (wmo >= 61 && wmo <= 82) return { code: 'rain', text: 'Hujan Pegunungan' };
@@ -94,12 +81,7 @@ function buildSafetyAdvisories(
   return { severeAlert, summitWindowNote };
 }
 
-function buildFallbackWeather(
-  mountainId: string,
-  baseElev: number,
-  summitElev: number,
-  quotaExceeded = false
-) {
+function buildFallbackWeather(mountainId: string, baseElev: number, summitElev: number) {
   const now = new Date();
   const baseTemp = Number((22.5 - (baseElev / 1000) * 4.2).toFixed(1));
   const summitTemp = estimateSummitTemp(baseTemp, baseElev, summitElev);
@@ -140,7 +122,6 @@ function buildFallbackWeather(
   });
 
   return {
-    quotaExceeded,
     weather: {
       mountainId,
       source: 'offline-cache' as const,
@@ -190,119 +171,6 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   }
 
   res.setHeader('Cache-Control', 's-maxage=300, stale-while-revalidate=600');
-
-  const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
-  const gmpKey = env?.VITE_GOOGLE_MAPS_API_KEY || env?.GOOGLE_MAPS_API_KEY || '';
-  let quotaExceeded = false;
-
-  if (gmpKey) {
-    try {
-      const currentUrl = new URL('https://weather.googleapis.com/v1/currentConditions:lookup');
-      currentUrl.searchParams.set('key', gmpKey);
-      currentUrl.searchParams.set('location.latitude', String(lat));
-      currentUrl.searchParams.set('location.longitude', String(lng));
-      currentUrl.searchParams.set('unitsSystem', 'METRIC');
-
-      const hourlyUrl = new URL('https://weather.googleapis.com/v1/forecast/hours:lookup');
-      hourlyUrl.searchParams.set('key', gmpKey);
-      hourlyUrl.searchParams.set('location.latitude', String(lat));
-      hourlyUrl.searchParams.set('location.longitude', String(lng));
-      hourlyUrl.searchParams.set('hours', '12');
-      hourlyUrl.searchParams.set('pageSize', '12');
-
-      const headers = {
-        'X-Goog-Maps-Solution-ID': 'gmp_mcp_codeassist_v1_aistudio',
-      };
-
-      const [curRes, hrRes] = await Promise.all([
-        fetch(currentUrl.toString(), { headers, signal: AbortSignal.timeout(4500) }),
-        fetch(hourlyUrl.toString(), { headers, signal: AbortSignal.timeout(4500) }),
-      ]);
-
-      if (curRes.status === 429 || hrRes.status === 429) {
-        quotaExceeded = true;
-      }
-
-      if (curRes.ok) {
-        const curData: any = await curRes.json();
-        if (curData?.error?.status === 'RESOURCE_EXHAUSTED') {
-          quotaExceeded = true;
-        } else if (curData?.temperature?.degrees !== undefined) {
-          const baseTemp = Number(curData.temperature.degrees);
-          const summitTemp = estimateSummitTemp(baseTemp, baseElev, summitElev);
-          const windSpeedKmh = Math.round(curData.wind?.speed?.value ?? 14);
-          const windGustKmh = Math.round(curData.wind?.gust?.value ?? windSpeedKmh + 8);
-          const windDeg = curData.wind?.direction?.degrees ?? 135;
-          const precipChance = Math.round(curData.precipitation?.probability?.percent ?? 20);
-          const mapped = mapGoogleCondition(curData.weatherCondition?.type);
-          const { feelsLikeC, risk } = computeRisk(summitTemp, windSpeedKmh, precipChance);
-          const { severeAlert, summitWindowNote } = buildSafetyAdvisories(
-            feelsLikeC,
-            windSpeedKmh,
-            precipChance,
-            mapped.code
-          );
-
-          let hourly: any[] = [];
-          if (hrRes.ok) {
-            const hrData: any = await hrRes.json();
-            hourly = (hrData.forecastHours || []).slice(0, 12).map((h: any) => {
-              const hh = h.displayDateTime?.hours ?? 0;
-              const hBase = h.temperature?.degrees ?? baseTemp;
-              const hSummit = estimateSummitTemp(hBase, baseElev, summitElev);
-              const hWind = Math.round(h.wind?.speed?.value ?? windSpeedKmh);
-              const hPrecip = Math.round(h.precipitation?.probability?.percent ?? precipChance);
-              const hCond = mapGoogleCondition(h.weatherCondition?.type);
-              return {
-                timeLabel: `${String(hh).padStart(2, '0')}:00`,
-                tempC: hSummit,
-                feelsLikeC: computeRisk(hSummit, hWind, hPrecip).feelsLikeC,
-                windKmh: hWind,
-                precipChance: hPrecip,
-                humidity: Math.round(h.relativeHumidity ?? 70),
-                conditionCode: hCond.code,
-                conditionText: hCond.text,
-              };
-            });
-          }
-
-          res.status(200).json({
-            quotaExceeded: false,
-            weather: {
-              mountainId,
-              source: 'google-weather',
-              sourceLabel: 'Google Maps Weather API (Real-Time)',
-              fetchedAt: curData.currentTime || new Date().toISOString(),
-              basecampTempC: Number(baseTemp.toFixed(1)),
-              summitTempC: summitTemp,
-              summitFeelsLikeC: feelsLikeC,
-              windSpeedKmh,
-              windGustKmh,
-              windDirection: degreesToIndonesianCardinal(windDeg),
-              humidityPercent: Math.round(curData.relativeHumidity ?? 70),
-              precipChancePercent: precipChance,
-              visibilityKm: Number((curData.visibility?.distance ?? 10).toFixed(1)),
-              pressureHpa: Math.round(curData.airPressure?.meanSeaLevelMillibars ?? 1012),
-              uvIndex: Math.round(curData.uvIndex ?? 5),
-              cloudCoverPercent: Math.round(curData.cloudCover ?? 40),
-              conditionCode: mapped.code,
-              conditionText: mapped.text,
-              hypothermiaRisk: risk,
-              summitWindowNote,
-              severeAlert,
-              hourly:
-                hourly.length > 0
-                  ? hourly
-                  : buildFallbackWeather(mountainId, baseElev, summitElev).weather.hourly,
-            },
-          });
-          return;
-        }
-      }
-    } catch {
-      // Proceed to Open-Meteo real-time fallback
-    }
-  }
 
   try {
     const omUrl = new URL('https://api.open-meteo.com/v1/forecast');
@@ -361,7 +229,6 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       });
 
       res.status(200).json({
-        quotaExceeded,
         weather: {
           mountainId,
           source: 'open-meteo',
@@ -393,5 +260,5 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     // Fall through to local altitude estimation
   }
 
-  res.status(200).json(buildFallbackWeather(mountainId, baseElev, summitElev, quotaExceeded));
+  res.status(200).json(buildFallbackWeather(mountainId, baseElev, summitElev));
 }

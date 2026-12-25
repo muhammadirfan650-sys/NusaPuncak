@@ -2292,7 +2292,7 @@ export const EXTRA_INDONESIAN_MOUNTAINS: MountainInfo[] = [
             distanceFromPrevKm: 0.9,
             cumulativeKm: 7.6,
             estimatedMinutesFromPrev: 75,
-            coordinates: { lat: -8.3422, lng: 115.5065 },
+            coordinates: { lat: -8.3415, lng: 115.5033 },
             facilities: ['Sinyal'],
             terrainNote: 'Atap Pulau Bali dengan pemandangan seluruh pulau, Nusa Penida, dan Rinjani.',
             isSummit: true,

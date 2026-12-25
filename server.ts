@@ -9,17 +9,9 @@ const __dirname = path.dirname(__filename);
 
 type ConditionCode = 'clear' | 'partly-cloudy' | 'cloudy' | 'fog' | 'rain' | 'storm';
 
-function mapGoogleCondition(type?: string): { code: ConditionCode; text: string } {
-  const t = (type || '').toUpperCase();
-  if (t.includes('THUNDER') || t.includes('STORM')) return { code: 'storm', text: 'Badai Petir' };
-  if (t.includes('RAIN') || t.includes('DRIZZLE') || t.includes('SHOWER'))
-    return { code: 'rain', text: 'Hujan Pegunungan' };
-  if (t.includes('FOG') || t.includes('MIST') || t.includes('HAZE'))
-    return { code: 'fog', text: 'Berkabut Tebal' };
-  if (t.includes('PARTLY') || t.includes('MOSTLY_CLEAR'))
-    return { code: 'partly-cloudy', text: 'Cerah Berawan' };
-  if (t.includes('CLOUD') || t.includes('OVERCAST')) return { code: 'cloudy', text: 'Berawan' };
-  return { code: 'clear', text: 'Cerah' };
+interface Coord {
+  lat: number;
+  lng: number;
 }
 
 function mapWmoCondition(wmo: number): { code: ConditionCode; text: string } {
@@ -87,12 +79,7 @@ function buildSafetyAdvisories(
   return { severeAlert, summitWindowNote };
 }
 
-function buildFallbackWeather(
-  mountainId: string,
-  baseElev: number,
-  summitElev: number,
-  quotaExceeded = false
-) {
+function buildFallbackWeather(mountainId: string, baseElev: number, summitElev: number) {
   const now = new Date();
   const baseTemp = Number((22.5 - (baseElev / 1000) * 4.2).toFixed(1));
   const summitTemp = estimateSummitTemp(baseTemp, baseElev, summitElev);
@@ -133,7 +120,6 @@ function buildFallbackWeather(
   });
 
   return {
-    quotaExceeded,
     weather: {
       mountainId,
       source: 'offline-cache' as const,
@@ -161,10 +147,102 @@ function buildFallbackWeather(
   };
 }
 
+function haversineMeters(a: Coord, b: Coord): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(b.lat - a.lat);
+  const dLng = toRad(b.lng - a.lng);
+  const h =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * 6371000 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+function downsampleCoords(coords: Coord[], maxPoints: number): Coord[] {
+  if (coords.length <= maxPoints) return coords;
+  return Array.from({ length: maxPoints }, (_, idx) =>
+    coords[
+      idx === maxPoints - 1
+        ? coords.length - 1
+        : Math.round((idx * (coords.length - 1)) / (maxPoints - 1))
+    ]
+  );
+}
+
+async function fetchValidatedOsrmRoute(
+  waypoints: Coord[],
+  expectedKm: number,
+  directKm: number
+): Promise<{
+  distanceKm: number;
+  trailNames: string[];
+  coordinates: Coord[];
+} | null> {
+  const coordStr = waypoints.map((pt) => `${pt.lng},${pt.lat}`).join(';');
+  const osrmUrl = `https://routing.openstreetmap.de/routed-foot/route/v1/foot/${coordStr}?overview=full&geometries=geojson&steps=true`;
+
+  const osrmRes = await fetch(osrmUrl, {
+    headers: {
+      'User-Agent': 'MountBlanc/1.0 (Indonesian Hiking Navigation)',
+    },
+    signal: AbortSignal.timeout(7500),
+  });
+
+  if (!osrmRes.ok) return null;
+
+  const data: any = await osrmRes.json();
+  const route = data?.routes?.[0];
+  const rawCoords: Array<[number, number]> = route?.geometry?.coordinates || [];
+  const osmDistKm = Number(((route?.distance || 0) / 1000).toFixed(2));
+  if (rawCoords.length < 4 || osmDistKm <= 0.25) return null;
+
+  const first = waypoints[0];
+  const last = waypoints[waypoints.length - 1];
+  const routeStart: Coord = { lat: rawCoords[0][1], lng: rawCoords[0][0] };
+  const routeEnd: Coord = {
+    lat: rawCoords[rawCoords.length - 1][1],
+    lng: rawCoords[rawCoords.length - 1][0],
+  };
+
+  const snapStartM = haversineMeters(first, routeStart);
+  const snapEndM = haversineMeters(last, routeEnd);
+
+  // Reject routes whose OSRM snapped start/end drifted far onto village highways
+  if (snapStartM > 650 || snapEndM > 750) {
+    return null;
+  }
+
+  // Reject unrealistic highway loops/detours that exceed genuine mountain switchback ratio
+  const minReasonableKm = Math.max(0.3, directKm * 0.85);
+  const maxByExpected = expectedKm > 0 ? expectedKm * 1.75 : directKm * 2.5;
+  const maxByDirect = Math.max(directKm * 2.65 + 1.5, 4.5);
+  const maxReasonableKm = Math.min(maxByExpected, maxByDirect);
+
+  if (osmDistKm < minReasonableKm || osmDistKm > maxReasonableKm) {
+    return null;
+  }
+
+  const mapped: Coord[] = rawCoords.map(([lng, lat]) => ({
+    lat: Number(lat.toFixed(6)),
+    lng: Number(lng.toFixed(6)),
+  }));
+
+  const stepNames: string[] = (route?.legs || [])
+    .flatMap((leg: any) => leg?.steps || [])
+    .map((st: any) => (typeof st?.name === 'string' ? st.name.trim() : ''))
+    .filter((name: string) => name.length > 0);
+
+  return {
+    distanceKm: osmDistKm,
+    trailNames: Array.from(new Set(stepNames)).slice(0, 6),
+    coordinates: downsampleCoords(mapped, 900),
+  };
+}
+
 async function startServer() {
   const app = express();
   const port = Number(process.env.PORT) || 3000;
 
+  // Primary real-time mountain meteorology via Open-Meteo (zero quota lock / zero key required)
   app.get('/api/weather', async (req, res) => {
     const lat = Number(req.query.lat);
     const lng = Number(req.query.lng);
@@ -186,120 +264,6 @@ async function startServer() {
       return;
     }
 
-    const gmpKey = process.env.VITE_GOOGLE_MAPS_API_KEY || process.env.GOOGLE_MAPS_API_KEY || '';
-    let quotaExceeded = false;
-
-    // 1. Primary: Google Maps Platform Weather API
-    if (gmpKey) {
-      try {
-        const currentUrl = new URL('https://weather.googleapis.com/v1/currentConditions:lookup');
-        currentUrl.searchParams.set('key', gmpKey);
-        currentUrl.searchParams.set('location.latitude', String(lat));
-        currentUrl.searchParams.set('location.longitude', String(lng));
-        currentUrl.searchParams.set('unitsSystem', 'METRIC');
-
-        const hourlyUrl = new URL('https://weather.googleapis.com/v1/forecast/hours:lookup');
-        hourlyUrl.searchParams.set('key', gmpKey);
-        hourlyUrl.searchParams.set('location.latitude', String(lat));
-        hourlyUrl.searchParams.set('location.longitude', String(lng));
-        hourlyUrl.searchParams.set('hours', '12');
-        hourlyUrl.searchParams.set('pageSize', '12');
-
-        const headers = {
-          'X-Goog-Maps-Solution-ID': 'gmp_mcp_codeassist_v1_aistudio',
-        };
-
-        const [curRes, hrRes] = await Promise.all([
-          fetch(currentUrl.toString(), { headers, signal: AbortSignal.timeout(4500) }),
-          fetch(hourlyUrl.toString(), { headers, signal: AbortSignal.timeout(4500) }),
-        ]);
-
-        if (curRes.status === 429 || hrRes.status === 429) {
-          quotaExceeded = true;
-        }
-
-        if (curRes.ok) {
-          const curData: any = await curRes.json();
-          if (curData?.error?.status === 'RESOURCE_EXHAUSTED') {
-            quotaExceeded = true;
-          } else if (curData?.temperature?.degrees !== undefined) {
-            const baseTemp = Number(curData.temperature.degrees);
-            const summitTemp = estimateSummitTemp(baseTemp, baseElev, summitElev);
-            const windSpeedKmh = Math.round(curData.wind?.speed?.value ?? 14);
-            const windGustKmh = Math.round(curData.wind?.gust?.value ?? windSpeedKmh + 8);
-            const windDeg = curData.wind?.direction?.degrees ?? 135;
-            const precipChance = Math.round(curData.precipitation?.probability?.percent ?? 20);
-            const mapped = mapGoogleCondition(curData.weatherCondition?.type);
-            const { feelsLikeC, risk } = computeRisk(summitTemp, windSpeedKmh, precipChance);
-            const { severeAlert, summitWindowNote } = buildSafetyAdvisories(
-              feelsLikeC,
-              windSpeedKmh,
-              precipChance,
-              mapped.code
-            );
-
-            let hourly: any[] = [];
-            if (hrRes.ok) {
-              const hrData: any = await hrRes.json();
-              hourly = (hrData.forecastHours || []).slice(0, 12).map((h: any) => {
-                const hh = h.displayDateTime?.hours ?? 0;
-                const hBase = h.temperature?.degrees ?? baseTemp;
-                const hSummit = estimateSummitTemp(hBase, baseElev, summitElev);
-                const hWind = Math.round(h.wind?.speed?.value ?? windSpeedKmh);
-                const hPrecip = Math.round(h.precipitation?.probability?.percent ?? precipChance);
-                const hCond = mapGoogleCondition(h.weatherCondition?.type);
-                return {
-                  timeLabel: `${String(hh).padStart(2, '0')}:00`,
-                  tempC: hSummit,
-                  feelsLikeC: computeRisk(hSummit, hWind, hPrecip).feelsLikeC,
-                  windKmh: hWind,
-                  precipChance: hPrecip,
-                  humidity: Math.round(h.relativeHumidity ?? 70),
-                  conditionCode: hCond.code,
-                  conditionText: hCond.text,
-                };
-              });
-            }
-
-            res.json({
-              quotaExceeded: false,
-              weather: {
-                mountainId,
-                source: 'google-weather',
-                sourceLabel: 'Google Maps Weather API (Real-Time)',
-                fetchedAt: curData.currentTime || new Date().toISOString(),
-                basecampTempC: Number(baseTemp.toFixed(1)),
-                summitTempC: summitTemp,
-                summitFeelsLikeC: feelsLikeC,
-                windSpeedKmh,
-                windGustKmh,
-                windDirection: degreesToIndonesianCardinal(windDeg),
-                humidityPercent: Math.round(curData.relativeHumidity ?? 70),
-                precipChancePercent: precipChance,
-                visibilityKm: Number((curData.visibility?.distance ?? 10).toFixed(1)),
-                pressureHpa: Math.round(curData.airPressure?.meanSeaLevelMillibars ?? 1012),
-                uvIndex: Math.round(curData.uvIndex ?? 5),
-                cloudCoverPercent: Math.round(curData.cloudCover ?? 40),
-                conditionCode: mapped.code,
-                conditionText: mapped.text,
-                hypothermiaRisk: risk,
-                summitWindowNote,
-                severeAlert,
-                hourly:
-                  hourly.length > 0
-                    ? hourly
-                    : buildFallbackWeather(mountainId, baseElev, summitElev).weather.hourly,
-              },
-            });
-            return;
-          }
-        }
-      } catch {
-        // Proceed to Open-Meteo real-time fallback
-      }
-    }
-
-    // 2. Secondary Real-Time Meteorological Source: Open-Meteo (no key required)
     try {
       const omUrl = new URL('https://api.open-meteo.com/v1/forecast');
       omUrl.searchParams.set('latitude', String(lat));
@@ -321,7 +285,6 @@ async function startServer() {
         const cur = om.current || {};
         const modelElev = Number(om.elevation ?? baseElev);
         const rawTemp = Number(cur.temperature_2m ?? 16);
-        // Normalize basecamp & summit temperatures from model grid elevation
         const basecampTempC = Number((rawTemp - ((baseElev - modelElev) / 100) * 0.65).toFixed(1));
         const summitTempC = estimateSummitTemp(basecampTempC, baseElev, summitElev);
         const windSpeedKmh = Math.round(cur.wind_speed_10m ?? 14);
@@ -358,7 +321,6 @@ async function startServer() {
         });
 
         res.json({
-          quotaExceeded,
           weather: {
             mountainId,
             source: 'open-meteo',
@@ -390,7 +352,90 @@ async function startServer() {
       // Fall through to local altitude estimation
     }
 
-    res.json(buildFallbackWeather(mountainId, baseElev, summitElev, quotaExceeded));
+    res.json(buildFallbackWeather(mountainId, baseElev, summitElev));
+  });
+
+  // Real OpenStreetMap hiking footpath geometry proxy with strict snap & detour validation
+  const trailRouteCache = new Map<string, { payload: unknown; expiresAt: number }>();
+
+  app.get('/api/trail-route', async (req, res) => {
+    const startLat = Number(req.query.startLat);
+    const startLng = Number(req.query.startLng);
+    const endLat = Number(req.query.endLat);
+    const endLng = Number(req.query.endLng);
+    const midLat = req.query.midLat !== undefined ? Number(req.query.midLat) : NaN;
+    const midLng = req.query.midLng !== undefined ? Number(req.query.midLng) : NaN;
+    const expectedKm = Number(req.query.expectedKm) || 0;
+
+    if (
+      !Number.isFinite(startLat) ||
+      !Number.isFinite(startLng) ||
+      !Number.isFinite(endLat) ||
+      !Number.isFinite(endLng) ||
+      Math.abs(startLat) > 90 ||
+      Math.abs(endLat) > 90 ||
+      Math.abs(startLng) > 180 ||
+      Math.abs(endLng) > 180
+    ) {
+      res.status(400).json({ error: 'Koordinat jalur tidak valid.' });
+      return;
+    }
+
+    const hasMid =
+      Number.isFinite(midLat) &&
+      Number.isFinite(midLng) &&
+      Math.abs(midLat) <= 90 &&
+      Math.abs(midLng) <= 180;
+
+    const cacheKey = `v2:${startLat.toFixed(4)},${startLng.toFixed(4)}->${endLat.toFixed(4)},${endLng.toFixed(4)}${hasMid ? `|${midLat.toFixed(4)},${midLng.toFixed(4)}` : ''}`;
+    const cached = trailRouteCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      res.json(cached.payload);
+      return;
+    }
+
+    const start: Coord = { lat: startLat, lng: startLng };
+    const end: Coord = { lat: endLat, lng: endLng };
+    const directKm = haversineMeters(start, end) / 1000;
+
+    try {
+      let validated = await fetchValidatedOsrmRoute([start, end], expectedKm, directKm);
+      if (!validated && hasMid) {
+        validated = await fetchValidatedOsrmRoute(
+          [start, { lat: midLat, lng: midLng }, end],
+          expectedKm,
+          directKm
+        );
+      }
+
+      if (validated) {
+        const payload = {
+          source: 'osm-foot',
+          sourceLabel: 'Jalur Asli OpenStreetMap',
+          distanceKm: validated.distanceKm,
+          trailNames: validated.trailNames,
+          coordinates: validated.coordinates,
+          fetchedAt: new Date().toISOString(),
+        };
+        trailRouteCache.set(cacheKey, {
+          payload,
+          expiresAt: Date.now() + 24 * 3600 * 1000,
+        });
+        res.json(payload);
+        return;
+      }
+    } catch {
+      // Fall back honestly without fabricating zig-zags
+    }
+
+    res.json({
+      source: 'direct-guide',
+      sourceLabel: 'Garis Panduan Antar Pos',
+      distanceKm: Number(directKm.toFixed(2)),
+      trailNames: [],
+      coordinates: [],
+      fetchedAt: new Date().toISOString(),
+    });
   });
 
   if (process.env.NODE_ENV !== 'production') {
@@ -408,7 +453,7 @@ async function startServer() {
   }
 
   app.listen(port, '0.0.0.0', () => {
-    console.log(`NusaPuncak server listening on http://localhost:${port}`);
+    console.log(`MountBlanc server listening on http://localhost:${port}`);
   });
 }
 

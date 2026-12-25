@@ -815,7 +815,7 @@ const CORE_INDONESIAN_MOUNTAINS: MountainInfo[] = [
             distanceFromPrevKm: 0,
             cumulativeKm: 0,
             estimatedMinutesFromPrev: 0,
-            coordinates: { lat: -7.4795, lng: 110.3912 },
+            coordinates: { lat: -7.4755, lng: 110.4095 },
             facilities: ['Air', 'Shelter', 'Sinyal', 'Warung', 'Pos SAR'],
             terrainNote: 'Desa Suwanting Sawangan; fasilitas basecamp rapi dengan cek barang bawaan.',
           },

@@ -135,6 +135,78 @@ export interface MountainWeatherData {
   hourly: WeatherHourForecast[];
 }
 
+export type TrailGeometrySource = 'osm-foot' | 'custom-gpx' | 'direct-guide';
+
+export type MapEngineType = 'osm-terrain' | 'esri-satellite' | 'offline-topo';
+export type ClimbDirection = 'naik' | 'turun';
+
+export interface GpxWaypoint {
+  name: string;
+  lat: number;
+  lng: number;
+  elevationM: number;
+}
+
+export interface ResolvedTrailRoute {
+  routeKey: string;
+  source: TrailGeometrySource;
+  sourceLabel: string;
+  distanceKm: number;
+  trailNames: string[];
+  coordinates: Coordinates[];
+  waypoints?: GpxWaypoint[];
+  fetchedAt: string;
+}
+
+export interface GeoJsonContourProperties {
+  kind: 'contour';
+  elevationM: number;
+  isIndex: boolean;
+}
+
+export interface GeoJsonTrailProperties {
+  kind: 'trail';
+  source: TrailGeometrySource;
+  distanceKm: number;
+}
+
+export interface GeoJsonPostProperties {
+  kind: 'post';
+  id: string;
+  name: string;
+  order: number;
+  elevationM: number;
+  isSummit?: boolean;
+  isCampRecommended?: boolean;
+}
+
+export interface GeoJsonContourFeature {
+  type: 'Feature';
+  geometry: { type: 'LineString'; coordinates: Array<[number, number]> };
+  properties: GeoJsonContourProperties;
+}
+
+export interface GeoJsonFeature {
+  type: 'Feature';
+  geometry:
+    | { type: 'LineString'; coordinates: Array<[number, number]> }
+    | { type: 'Point'; coordinates: [number, number] };
+  properties: GeoJsonContourProperties | GeoJsonTrailProperties | GeoJsonPostProperties;
+}
+
+export interface GeoJsonFeatureCollection {
+  type: 'FeatureCollection';
+  properties: {
+    mountainId: string;
+    basecampId: string;
+    minElevationM: number;
+    maxElevationM: number;
+    contourIntervalM: number;
+    generatedAt: string;
+  };
+  features: GeoJsonFeature[];
+}
+
 export interface TrackPoint {
   lat: number;
   lng: number;
@@ -144,9 +216,32 @@ export interface TrackPoint {
 
 export type TrackSourceType = 'live-gps' | 'garmin-gpx' | 'manual';
 
+export interface PosSegmentReport {
+  fromPostId: string;
+  fromPostName: string;
+  toPostId: string;
+  toPostName: string;
+  fromElevationM: number;
+  toElevationM: number;
+  elevationGainM: number;
+  elevationLossM: number;
+  distanceKm: number;
+  cumulativeDistanceKm: number;
+  durationSec: number;
+  cumulativeDurationSec: number;
+  paceMinPerKm: number | null;
+  speedKmh: number | null;
+  climbRateMPerHour: number | null;
+  arrivalTimeIso: string | null;
+  isEstimated: boolean;
+  reached: boolean;
+  isSummit?: boolean;
+}
+
 export interface SavedTrackSession {
   id: string;
   mountainId: string;
+  basecampId?: string;
   mountainName: string;
   routeName: string;
   startedAt: string;
@@ -155,11 +250,13 @@ export interface SavedTrackSession {
   elevationGainM: number;
   maxElevationM: number;
   points: TrackPoint[];
+  waypoints?: GpxWaypoint[];
   source?: TrackSourceType;
   summitReached?: boolean;
   partySize?: number;
   avgHeartRateBpm?: number;
   notes?: string;
+  posSplits?: PosSegmentReport[];
 }
 
 export interface OfflinePackRecord {
@@ -168,6 +265,8 @@ export interface OfflinePackRecord {
   sizeMb: number;
   postCount: number;
   cachedWeather?: MountainWeatherData;
+  cachedTrails?: Record<string, ResolvedTrailRoute>;
+  topoGeoJson?: Record<string, GeoJsonFeatureCollection>;
 }
 
 export type EmergencyCondition =
