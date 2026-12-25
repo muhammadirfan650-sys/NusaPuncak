@@ -29,6 +29,7 @@ import {
   generateGpxXml,
 } from '../utils/hikingMath';
 import { ElevationProfile } from './ElevationProfile';
+import { GarminSyncCard } from './GarminSyncCard';
 import { LiveTrailMap } from './LiveTrailMap';
 
 interface MapTrackingViewProps {
@@ -63,6 +64,11 @@ interface MapTrackingViewProps {
   recordedPoints: TrackPoint[];
   savedSessions: SavedTrackSession[];
   onDeleteSavedSession: (id: string) => void;
+  liveHeartRateBpm: number | null;
+  hrDeviceName: string | null;
+  onUpdateHeartRate: (bpm: number | null, deviceName: string | null) => void;
+  onImportGpxSession: (session: SavedTrackSession, openOnMap: boolean) => void;
+  onOpenHistoryTab: () => void;
 }
 
 export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
@@ -96,6 +102,11 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
   recordedPoints,
   savedSessions,
   onDeleteSavedSession,
+  liveHeartRateBpm,
+  hrDeviceName,
+  onUpdateHeartRate,
+  onImportGpxSession,
+  onOpenHistoryTab,
 }) => {
   const trailPosition = useMemo(() => {
     const refCoord = hikerCoords ?? selectedMountain.posts[0].coordinates;
@@ -503,14 +514,26 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
             </div>
           </section>
 
+          {/* Garmin Forerunner 165 & GPX Course Integration */}
+          <GarminSyncCard
+            mountain={selectedMountain}
+            allMountains={mountains}
+            liveHeartRateBpm={liveHeartRateBpm}
+            hrDeviceName={hrDeviceName}
+            onUpdateHeartRate={onUpdateHeartRate}
+            onImportGpxSession={onImportGpxSession}
+          />
+
           {/* Offline Map Packs Manager */}
           <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A22] p-5 space-y-3">
             <div>
               <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                 Manajer Paket Peta Offline
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Simpan kontur topografi, titik pos, dan kontak SAR untuk navigasi tanpa sinyal
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
+                Menyimpan peta kontur topografi, koordinat seluruh pos &amp; basecamp, profil
+                elevasi, cache cuaca terakhir, dan kontak SAR ke perangkat agar tetap aktif saat
+                tanpa sinyal di gunung.
               </p>
             </div>
 
@@ -564,14 +587,23 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
 
           {/* Saved GPX Track History */}
           <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A22] p-5 space-y-3">
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              Riwayat Rekam Jejak ({savedSessions.length})
-            </h2>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                Riwayat Rekam Jejak ({savedSessions.length})
+              </h2>
+              <button
+                type="button"
+                onClick={onOpenHistoryTab}
+                className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 hover:underline whitespace-nowrap"
+              >
+                Buka Logbook
+              </button>
+            </div>
             {savedSessions.length === 0 ? (
               <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                Belum ada rekam jejak tersimpan. Mulai pelacakan GPS atau simulasi jalur lalu tekan{' '}
-                <strong className="text-slate-700 dark:text-slate-200">Simpan Jejak</strong> untuk
-                menyimpan dan mengekspor berkas GPX.
+                Belum ada rekam jejak tersimpan. Mulai pelacakan GPS atau impor GPX Garmin lalu
+                tekan <strong className="text-slate-700 dark:text-slate-200">Simpan Jejak</strong>{' '}
+                untuk menyimpannya ke Riwayat Pendakian.
               </p>
             ) : (
               <div className="divide-y divide-slate-100 dark:divide-slate-800/80">

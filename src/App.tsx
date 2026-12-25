@@ -3,6 +3,7 @@ import {
   Backpack,
   CloudSun,
   Compass,
+  History,
   Moon,
   Mountain,
   ShieldAlert,
@@ -33,6 +34,7 @@ import { MountainExplorer } from './components/MountainExplorer';
 import { MapTrackingView } from './components/MapTrackingView';
 import { WeatherView } from './components/WeatherView';
 import { LogisticsView } from './components/LogisticsView';
+import { HikingHistoryView } from './components/HikingHistoryView';
 import { SosModal } from './components/SosModal';
 
 const STORAGE_KEYS = {
@@ -114,8 +116,12 @@ export default function App() {
   const [savedSessions, setSavedSessions] = useState<SavedTrackSession[]>(() =>
     loadJson<SavedTrackSession[]>(STORAGE_KEYS.savedTracks, [])
   );
+  const [liveHeartRateBpm, setLiveHeartRateBpm] = useState<number | null>(null);
+  const [hrDeviceName, setHrDeviceName] = useState<string | null>(null);
 
   const geoWatchIdRef = useRef<number | null>(null);
+  const hrSamplesRef = useRef<number[]>([]);
+  const skipNextMountainResetRef = useRef(false);
 
   const selectedMountain = useMemo<MountainInfo>(() => {
     const base =
@@ -172,6 +178,10 @@ export default function App() {
   useEffect(() => {
     setSelectedPost(selectedMountain.posts[0] ?? null);
     setDurationDays(selectedMountain.recommendedDays);
+    if (skipNextMountainResetRef.current) {
+      skipNextMountainResetRef.current = false;
+      return;
+    }
     if (!isTracking) {
       setHikerCoords(null);
       setHikerElevationM(selectedMountain.posts[0]?.elevationM ?? 1500);
@@ -301,7 +311,7 @@ export default function App() {
 
   const handleStartTracking = () => {
     setTrackingError(null);
-    if (recordedPoints.length === 0) {
+    if (recordedPoints.length === 0 && trackingSource === 'simulasi') {
       const startPost = selectedMountain.posts[0];
       setHikerCoords(startPost.coordinates);
       setHikerElevationM(startPost.elevationM);
@@ -326,12 +336,19 @@ export default function App() {
     setElevationGainM(0);
     setElapsedSeconds(0);
     setRecordedPoints([]);
+    hrSamplesRef.current = [];
     setTrackingError(null);
   };
 
   const handleSaveTrack = () => {
     if (recordedPoints.length < 2) return;
     const maxElev = Math.max(...recordedPoints.map((p) => p.elevationM));
+    const avgHr =
+      hrSamplesRef.current.length > 0
+        ? Math.round(
+            hrSamplesRef.current.reduce((sum, v) => sum + v, 0) / hrSamplesRef.current.length
+          )
+        : undefined;
     const session: SavedTrackSession = {
       id: `trk-${Date.now()}`,
       mountainId: selectedMountain.id,
@@ -343,9 +360,48 @@ export default function App() {
       elevationGainM: Math.round(elevationGainM),
       maxElevationM: Math.round(maxElev),
       points: recordedPoints,
+      source: 'live-gps',
+      summitReached: maxElev >= selectedMountain.elevationM - 150,
+      partySize: hikersCount,
+      avgHeartRateBpm: avgHr,
     };
     setSavedSessions((prev) => [session, ...prev]);
     setIsTracking(false);
+  };
+
+  const handleUpdateHeartRate = (bpm: number | null, deviceName: string | null) => {
+    setLiveHeartRateBpm(bpm);
+    setHrDeviceName(deviceName);
+    if (bpm !== null && isTracking) {
+      hrSamplesRef.current.push(bpm);
+    }
+  };
+
+  const handleInspectTrackOnMap = (session: SavedTrackSession) => {
+    setIsTracking(false);
+    const matchingMountain = INDONESIAN_MOUNTAINS.find((m) => m.id === session.mountainId);
+    if (matchingMountain && matchingMountain.id !== selectedMountainId) {
+      skipNextMountainResetRef.current = true;
+      setSelectedMountainId(matchingMountain.id);
+    }
+    if (session.points.length >= 2) {
+      const lastPt = session.points[session.points.length - 1];
+      setRecordedPoints(session.points);
+      setHikerCoords({ lat: lastPt.lat, lng: lastPt.lng });
+      setHikerElevationM(lastPt.elevationM || session.maxElevationM);
+      setDistanceTrackedKm(session.distanceKm);
+      setElevationGainM(session.elevationGainM);
+      setElapsedSeconds(session.durationSec);
+    }
+    setActiveTab('peta');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleImportGpxSession = (session: SavedTrackSession, openOnMap: boolean) => {
+    setSavedSessions((prev) => [session, ...prev]);
+    if (openOnMap) {
+      handleInspectTrackOnMap(session);
+    }
   };
 
   const handleDownloadOfflinePack = (mountain: MountainInfo) => {
@@ -407,6 +463,7 @@ export default function App() {
     { id: 'peta', label: 'Peta & GPS', icon: <Compass className="w-5 h-5" /> },
     { id: 'cuaca', label: 'Cuaca', icon: <CloudSun className="w-5 h-5" /> },
     { id: 'logistik', label: 'Logistik', icon: <Backpack className="w-5 h-5" /> },
+    { id: 'riwayat', label: 'Riwayat', icon: <History className="w-5 h-5" /> },
   ];
 
   const activeWeather = weatherByMountain[selectedMountain.id] ?? null;
@@ -611,6 +668,14 @@ export default function App() {
             onDeleteSavedSession={(id) =>
               setSavedSessions((prev) => prev.filter((s) => s.id !== id))
             }
+            liveHeartRateBpm={liveHeartRateBpm}
+            hrDeviceName={hrDeviceName}
+            onUpdateHeartRate={handleUpdateHeartRate}
+            onImportGpxSession={handleImportGpxSession}
+            onOpenHistoryTab={() => {
+              setActiveTab('riwayat');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
           />
         )}
 
@@ -664,6 +729,21 @@ export default function App() {
             }
           />
         )}
+        {activeTab === 'riwayat' && (
+          <HikingHistoryView
+            mountains={INDONESIAN_MOUNTAINS}
+            sessions={savedSessions}
+            onAddSession={(session) => setSavedSessions((prev) => [session, ...prev])}
+            onDeleteSession={(id) =>
+              setSavedSessions((prev) => prev.filter((s) => s.id !== id))
+            }
+            onInspectTrackOnMap={handleInspectTrackOnMap}
+            onGoToMapTab={() => {
+              setActiveTab('peta');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        )}
       </main>
 
       {/* Quiet Footer (Desktop) */}
@@ -679,7 +759,7 @@ export default function App() {
       {/* Compact Mobile Bottom Navigation Bar (56px + 52px top = 108px <= 15% of 844px) */}
       <nav
         aria-label="Navigasi seluler"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-[56px] pb-[env(safe-area-inset-bottom)] bg-white/95 dark:bg-[#0B0F14]/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 grid grid-cols-4"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-[56px] pb-[env(safe-area-inset-bottom)] bg-white/95 dark:bg-[#0B0F14]/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 grid grid-cols-5"
       >
         {navItems.map((item) => {
           const active = activeTab === item.id;

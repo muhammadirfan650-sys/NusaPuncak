@@ -142,6 +142,8 @@ export interface TrackPoint {
   timestamp: number;
 }
 
+export type TrackSourceType = 'live-gps' | 'garmin-gpx' | 'manual';
+
 export interface SavedTrackSession {
   id: string;
   mountainId: string;
@@ -153,6 +155,11 @@ export interface SavedTrackSession {
   elevationGainM: number;
   maxElevationM: number;
   points: TrackPoint[];
+  source?: TrackSourceType;
+  summitReached?: boolean;
+  partySize?: number;
+  avgHeartRateBpm?: number;
+  notes?: string;
 }
 
 export interface OfflinePackRecord {
@@ -170,4 +177,4 @@ export type EmergencyCondition =
   | 'Kehabisan Air & Logistik'
   | 'Cuaca Ekstrem / Badai';
 
-export type AppTab = 'gunung' | 'peta' | 'cuaca' | 'logistik';
+export type AppTab = 'gunung' | 'peta' | 'cuaca' | 'logistik' | 'riwayat';
