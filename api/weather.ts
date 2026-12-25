@@ -171,9 +171,18 @@ function buildFallbackWeather(
 export default async function handler(req: ApiRequest, res: ApiResponse) {
   const lat = Number(firstParam(req.query?.lat));
   const lng = Number(firstParam(req.query?.lng));
-  const baseElev = Number(firstParam(req.query?.baseElev)) || 1500;
-  const summitElev = Number(firstParam(req.query?.summitElev)) || 3000;
-  const mountainId = firstParam(req.query?.mountainId) || 'unknown';
+  const rawBaseElev = Number(firstParam(req.query?.baseElev));
+  const rawSummitElev = Number(firstParam(req.query?.summitElev));
+  const baseElev = Number.isFinite(rawBaseElev)
+    ? Math.max(0, Math.min(9000, rawBaseElev))
+    : 1500;
+  const summitElev = Number.isFinite(rawSummitElev)
+    ? Math.max(baseElev, Math.min(9000, rawSummitElev))
+    : Math.max(baseElev, 3000);
+  const mountainId =
+    firstParam(req.query?.mountainId)
+      .replace(/[^a-zA-Z0-9_-]/g, '')
+      .slice(0, 64) || 'unknown';
 
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
     res.status(400).json({ error: 'Koordinat lintang/bujur tidak valid.' });

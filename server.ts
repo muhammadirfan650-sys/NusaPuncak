@@ -168,9 +168,18 @@ async function startServer() {
   app.get('/api/weather', async (req, res) => {
     const lat = Number(req.query.lat);
     const lng = Number(req.query.lng);
-    const baseElev = Number(req.query.baseElev) || 1500;
-    const summitElev = Number(req.query.summitElev) || 3000;
-    const mountainId = String(req.query.mountainId || 'unknown');
+    const rawBaseElev = Number(req.query.baseElev);
+    const rawSummitElev = Number(req.query.summitElev);
+    const baseElev = Number.isFinite(rawBaseElev)
+      ? Math.max(0, Math.min(9000, rawBaseElev))
+      : 1500;
+    const summitElev = Number.isFinite(rawSummitElev)
+      ? Math.max(baseElev, Math.min(9000, rawSummitElev))
+      : Math.max(baseElev, 3000);
+    const mountainId =
+      String(req.query.mountainId || 'unknown')
+        .replace(/[^a-zA-Z0-9_-]/g, '')
+        .slice(0, 64) || 'unknown';
 
     if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
       res.status(400).json({ error: 'Koordinat lintang/bujur tidak valid.' });

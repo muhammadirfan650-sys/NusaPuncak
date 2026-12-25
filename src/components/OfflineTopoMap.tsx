@@ -13,6 +13,7 @@ interface OfflineTopoMapProps {
   isTracking: boolean;
   trailPosition: TrailPositionStatus;
   hikerHeadingDeg: number | null;
+  compact?: boolean;
 }
 
 export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
@@ -25,6 +26,7 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
   isTracking,
   trailPosition,
   hikerHeadingDeg,
+  compact = false,
 }) => {
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
@@ -189,7 +191,9 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
   return (
     <div
       data-testid="offline-topo-map"
-      className="relative w-full h-[380px] sm:h-[460px] lg:h-[560px] rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 select-none"
+      className={`relative w-full ${
+        compact ? 'h-[310px] sm:h-[340px]' : 'h-[380px] sm:h-[460px] lg:h-[560px]'
+      } rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 select-none`}
       style={{ backgroundColor: bgCanvas }}
     >
       <svg
@@ -479,13 +483,19 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
         )}
       </div>
 
-      {/* Top-Right Compass, Zoom & Auto-Follow GPS Controls (44px touch targets on mobile) */}
-      <div className="absolute top-2.5 right-2.5 sm:top-3 sm:right-3 flex flex-col gap-1.5">
+      {/* Top-Right Compass, Zoom & Auto-Follow GPS Controls */}
+      <div
+        className={`absolute top-2.5 right-2.5 sm:top-3 sm:right-3 flex flex-col ${
+          compact ? 'gap-1 sm:gap-1.5' : 'gap-1.5'
+        }`}
+      >
         <div
-          className="w-11 h-11 sm:w-10 sm:h-10 rounded-lg bg-white/92 dark:bg-[#0B0F14]/92 border border-slate-200 dark:border-slate-800 flex flex-col items-center justify-center text-slate-700 dark:text-slate-200"
+          className={`${
+            compact ? 'w-9 h-9 sm:w-10 sm:h-10' : 'w-11 h-11 sm:w-10 sm:h-10'
+          } rounded-lg bg-white/92 dark:bg-[#0B0F14]/92 border border-slate-200 dark:border-slate-800 flex flex-col items-center justify-center text-slate-700 dark:text-slate-200`}
           title="Arah Utara"
         >
-          <Compass className="w-4 h-4 text-emerald-500" />
+          <Compass className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-500" />
           <span className="text-[9px] font-mono font-semibold leading-none mt-0.5">U</span>
         </div>
         <button
@@ -493,7 +503,9 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
           onClick={handleCenterOnGps}
           aria-label="Ikuti posisi GPS di peta offline"
           title={autoFollow ? 'Auto-ikuti GPS aktif' : 'Pusatkan ke posisi GPS'}
-          className={`w-11 h-11 sm:w-10 sm:h-10 rounded-lg border flex items-center justify-center transition-colors ${
+          className={`${
+            compact ? 'w-9 h-9 sm:w-10 sm:h-10' : 'w-11 h-11 sm:w-10 sm:h-10'
+          } rounded-lg border flex items-center justify-center transition-colors ${
             autoFollow
               ? 'bg-sky-500 text-white border-sky-400 shadow-sm'
               : 'bg-white/92 dark:bg-[#0B0F14]/92 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -505,7 +517,9 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
           type="button"
           onClick={() => setZoom((z) => Math.min(2.4, Number((z + 0.25).toFixed(2))))}
           aria-label="Perbesar peta topografi"
-          className="w-11 h-11 sm:w-10 sm:h-10 rounded-lg bg-white/92 dark:bg-[#0B0F14]/92 border border-slate-200 dark:border-slate-800 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+          className={`${
+            compact ? 'w-9 h-9 sm:w-10 sm:h-10' : 'w-11 h-11 sm:w-10 sm:h-10'
+          } rounded-lg bg-white/92 dark:bg-[#0B0F14]/92 border border-slate-200 dark:border-slate-800 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors`}
         >
           <Plus className="w-4 h-4" />
         </button>
@@ -513,7 +527,9 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
           type="button"
           onClick={() => setZoom((z) => Math.max(0.75, Number((z - 0.25).toFixed(2))))}
           aria-label="Perkecil peta topografi"
-          className="w-11 h-11 sm:w-10 sm:h-10 rounded-lg bg-white/92 dark:bg-[#0B0F14]/92 border border-slate-200 dark:border-slate-800 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+          className={`${
+            compact ? 'w-9 h-9 sm:w-10 sm:h-10' : 'w-11 h-11 sm:w-10 sm:h-10'
+          } rounded-lg bg-white/92 dark:bg-[#0B0F14]/92 border border-slate-200 dark:border-slate-800 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors`}
         >
           <Minus className="w-4 h-4" />
         </button>
@@ -521,29 +537,39 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
           type="button"
           onClick={resetView}
           aria-label="Reset tampilan peta topografi"
-          className="w-11 h-11 sm:w-10 sm:h-10 rounded-lg bg-white/92 dark:bg-[#0B0F14]/92 border border-slate-200 dark:border-slate-800 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+          className={`${
+            compact ? 'w-9 h-9 sm:w-10 sm:h-10' : 'w-11 h-11 sm:w-10 sm:h-10'
+          } rounded-lg bg-white/92 dark:bg-[#0B0F14]/92 border border-slate-200 dark:border-slate-800 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors`}
         >
           <RotateCcw className="w-4 h-4" />
         </button>
       </div>
 
       {/* Bottom Scale & Legend Bar */}
-      <div className="absolute bottom-2.5 left-2.5 right-2.5 sm:bottom-3 sm:left-3 sm:right-3 flex flex-wrap items-center justify-between gap-2 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-lg bg-white/92 dark:bg-[#0B0F14]/92 backdrop-blur-sm border border-slate-200 dark:border-slate-800 text-[11px] text-slate-600 dark:text-slate-300">
-        <div className="flex items-center gap-2.5 sm:gap-3 flex-wrap">
+      <div
+        className={`absolute bottom-2.5 left-2.5 right-2.5 sm:bottom-3 sm:left-3 sm:right-3 flex items-center justify-between gap-2 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-lg bg-white/92 dark:bg-[#0B0F14]/92 backdrop-blur-sm border border-slate-200 dark:border-slate-800 ${
+          compact ? 'text-[10px] sm:text-[11px] overflow-x-auto' : 'flex-wrap text-[11px]'
+        } text-slate-600 dark:text-slate-300`}
+      >
+        <div
+          className={`flex items-center ${
+            compact ? 'gap-2.5 whitespace-nowrap shrink-0' : 'gap-2.5 sm:gap-3 flex-wrap'
+          }`}
+        >
           <span className="inline-flex items-center gap-1">
-            <span className="w-2.5 h-2.5 rounded-full bg-blue-500 inline-block" /> Basecamp
+            <span className="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full bg-blue-500 inline-block" /> Basecamp
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block" /> Jalur/Camp
+            <span className="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full bg-emerald-500 inline-block" /> Jalur/Camp
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="w-2.5 h-2.5 rounded-full bg-amber-400 inline-block" /> Puncak
+            <span className="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full bg-amber-400 inline-block" /> Puncak
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="w-2.5 h-2.5 rounded-full bg-sky-400 inline-block" /> Jejak GPS
+            <span className="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full bg-sky-400 inline-block" /> Jejak GPS
           </span>
         </div>
-        <span className="hidden sm:inline font-mono tabular-nums text-slate-500 dark:text-slate-400">
+        <span className="hidden sm:inline font-mono tabular-nums text-slate-500 dark:text-slate-400 shrink-0">
           {autoFollow ? 'Ikuti GPS Aktif · ' : ''}Skala {(1 / zoom).toFixed(2)}×
         </span>
       </div>

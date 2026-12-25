@@ -122,7 +122,14 @@ ${trkpts}
  * Parses a Garmin / standard GPX 1.1 XML file into track points, distance, elevation gain, duration, and optional average heart rate.
  * Uses pure regex/string parsing so it works identically in browsers and Node.js unit tests without DOMParser dependency.
  */
+const MAX_GPX_CHARS = 10 * 1024 * 1024;
+const MAX_GPX_POINTS = 25000;
+
 export function parseGpxXml(xmlText: string): ParsedGpxTrack {
+  if (xmlText.length > MAX_GPX_CHARS) {
+    throw new Error('Ukuran file GPX terlalu besar (maksimal 10 MB).');
+  }
+
   const trimmed = xmlText.trim();
   if (!trimmed || !/<gpx[\s>]/i.test(trimmed)) {
     throw new Error('File bukan format GPX yang valid.');
@@ -142,7 +149,7 @@ export function parseGpxXml(xmlText: string): ParsedGpxTrack {
   let match: RegExpExecArray | null;
   let fallbackTime = Date.now();
 
-  while ((match = pointRegex.exec(trimmed)) !== null) {
+  while ((match = pointRegex.exec(trimmed)) !== null && points.length < MAX_GPX_POINTS) {
     const attrs = match[2] || '';
     const inner = match[3] || '';
 

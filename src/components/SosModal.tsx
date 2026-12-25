@@ -166,12 +166,30 @@ export const SosModal: React.FC<SosModalProps> = ({
 
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(sosMessage);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2500);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(sosMessage);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2500);
+        return;
+      }
     } catch {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2500);
+      // Fallback below
+    }
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = sosMessage;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(textarea);
+      if (ok) {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2500);
+      }
+    } catch {
+      setCopied(false);
     }
   };
 

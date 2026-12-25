@@ -25,16 +25,20 @@ import {
 } from './types/hiking';
 import {
   buildDefaultLogistics,
+  calculateBearingDegrees,
+  evaluateTrailPosition,
   haversineDistanceKm,
   interpolateTrailProgress,
   resolveMountainBasecamp,
 } from './utils/hikingMath';
+import { computeActiveClimbSnapshot } from './utils/activeClimb';
 import { fetchMountainWeather } from './services/weatherService';
 import { MountainExplorer } from './components/MountainExplorer';
 import { MapTrackingView } from './components/MapTrackingView';
 import { WeatherView } from './components/WeatherView';
 import { LogisticsView } from './components/LogisticsView';
 import { HikingHistoryView } from './components/HikingHistoryView';
+import { ActiveClimbBar, ActiveClimbCockpitModal } from './components/ActiveClimbPanel';
 import { SosModal } from './components/SosModal';
 
 const STORAGE_KEYS = {
@@ -45,7 +49,21 @@ const STORAGE_KEYS = {
   offlinePacks: 'nusapuncak_offline_packs_v1',
   logistics: 'nusapuncak_logistics_v2',
   savedTracks: 'nusapuncak_tracks_v1',
+  activeClimb: 'nusapuncak_active_climb_v1',
 };
+
+interface PersistedActiveClimb {
+  mountainId: string;
+  basecampId?: string;
+  trackingSource: 'gps' | 'simulasi';
+  simProgress: number;
+  hikerCoords: Coordinates | null;
+  hikerElevationM: number;
+  distanceTrackedKm: number;
+  elevationGainM: number;
+  elapsedSeconds: number;
+  recordedPoints: TrackPoint[];
+}
 
 function loadJson<T>(key: string, fallback: T): T {
   try {
@@ -74,6 +92,13 @@ export default function App() {
   );
   const [selectedPost, setSelectedPost] = useState<HikingPost | null>(null);
   const [sosOpen, setSosOpen] = useState(false);
+  const [focusCockpitOpen, setFocusCockpitOpen] = useState(false);
+
+  // Restore any interrupted active climb session safely
+  const initialActiveClimb = useMemo(
+    () => loadJson<PersistedActiveClimb | null>(STORAGE_KEYS.activeClimb, null),
+    []
+  );
 
   // Google Maps Platform Demo Key Quota Banner State (Section 8 Case A)
   const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
@@ -102,17 +127,31 @@ export default function App() {
     Record<string, LogisticsItem[]>
   >(() => loadJson<Record<string, LogisticsItem[]>>(STORAGE_KEYS.logistics, {}));
 
-  // Live GPS Tracking State
+  // Live GPS Tracking State (restored from localStorage if a climb was in progress)
   const [isTracking, setIsTracking] = useState(false);
-  const [trackingSource, setTrackingSource] = useState<'gps' | 'simulasi'>('simulasi');
+  const [trackingSource, setTrackingSource] = useState<'gps' | 'simulasi'>(
+    () => initialActiveClimb?.trackingSource ?? 'simulasi'
+  );
   const [trackingError, setTrackingError] = useState<string | null>(null);
-  const [simProgress, setSimProgress] = useState(0);
-  const [hikerCoords, setHikerCoords] = useState<Coordinates | null>(null);
-  const [hikerElevationM, setHikerElevationM] = useState<number>(2114);
-  const [distanceTrackedKm, setDistanceTrackedKm] = useState(0);
-  const [elevationGainM, setElevationGainM] = useState(0);
-  const [elapsedSeconds, setElapsedSeconds] = useState(0);
-  const [recordedPoints, setRecordedPoints] = useState<TrackPoint[]>([]);
+  const [simProgress, setSimProgress] = useState(() => initialActiveClimb?.simProgress ?? 0);
+  const [hikerCoords, setHikerCoords] = useState<Coordinates | null>(
+    () => initialActiveClimb?.hikerCoords ?? null
+  );
+  const [hikerElevationM, setHikerElevationM] = useState<number>(
+    () => initialActiveClimb?.hikerElevationM ?? 2114
+  );
+  const [distanceTrackedKm, setDistanceTrackedKm] = useState(
+    () => initialActiveClimb?.distanceTrackedKm ?? 0
+  );
+  const [elevationGainM, setElevationGainM] = useState(
+    () => initialActiveClimb?.elevationGainM ?? 0
+  );
+  const [elapsedSeconds, setElapsedSeconds] = useState(
+    () => initialActiveClimb?.elapsedSeconds ?? 0
+  );
+  const [recordedPoints, setRecordedPoints] = useState<TrackPoint[]>(
+    () => initialActiveClimb?.recordedPoints ?? []
+  );
   const [savedSessions, setSavedSessions] = useState<SavedTrackSession[]>(() =>
     loadJson<SavedTrackSession[]>(STORAGE_KEYS.savedTracks, [])
   );
@@ -121,7 +160,7 @@ export default function App() {
 
   const geoWatchIdRef = useRef<number | null>(null);
   const hrSamplesRef = useRef<number[]>([]);
-  const skipNextMountainResetRef = useRef(false);
+  const skipNextMountainResetRef = useRef(Boolean(initialActiveClimb && initialActiveClimb.recordedPoints.length > 0));
 
   const selectedMountain = useMemo<MountainInfo>(() => {
     const base =
@@ -173,6 +212,42 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.savedTracks, JSON.stringify(savedSessions));
   }, [savedSessions]);
+
+  // Persist active climb progress automatically so accidental browser reloads never lose live tracking
+  useEffect(() => {
+    try {
+      if (recordedPoints.length > 0 || elapsedSeconds > 0) {
+        const snapshot: PersistedActiveClimb = {
+          mountainId: selectedMountain.id,
+          basecampId: activeBasecampId,
+          trackingSource,
+          simProgress,
+          hikerCoords,
+          hikerElevationM,
+          distanceTrackedKm,
+          elevationGainM,
+          elapsedSeconds,
+          recordedPoints: recordedPoints.slice(-1500),
+        };
+        localStorage.setItem(STORAGE_KEYS.activeClimb, JSON.stringify(snapshot));
+      } else {
+        localStorage.removeItem(STORAGE_KEYS.activeClimb);
+      }
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [
+    selectedMountain.id,
+    activeBasecampId,
+    trackingSource,
+    simProgress,
+    hikerCoords,
+    hikerElevationM,
+    distanceTrackedKm,
+    elevationGainM,
+    elapsedSeconds,
+    recordedPoints,
+  ]);
 
   // Reset post selection & initial elevation when mountain or basecamp changes
   useEffect(() => {
@@ -468,6 +543,44 @@ export default function App() {
 
   const activeWeather = weatherByMountain[selectedMountain.id] ?? null;
 
+  const activeTrailPosition = useMemo(() => {
+    const refCoord = hikerCoords ?? selectedMountain.posts[0].coordinates;
+    return evaluateTrailPosition(refCoord, selectedMountain.posts);
+  }, [hikerCoords, selectedMountain.posts]);
+
+  const activeClimbSnapshot = useMemo(
+    () =>
+      computeActiveClimbSnapshot({
+        mountain: selectedMountain,
+        hikerCoords,
+        hikerElevationM,
+        distanceTrackedKm,
+        elapsedSeconds,
+        trailPosition: activeTrailPosition,
+      }),
+    [
+      selectedMountain,
+      hikerCoords,
+      hikerElevationM,
+      distanceTrackedKm,
+      elapsedSeconds,
+      activeTrailPosition,
+    ]
+  );
+
+  const hasSessionProgress = Boolean(hikerCoords) || elapsedSeconds > 0 || recordedPoints.length > 0;
+
+  const activeHikerHeadingDeg = useMemo(() => {
+    if (recordedPoints.length >= 2) {
+      const prev = recordedPoints[recordedPoints.length - 2];
+      const curr = recordedPoints[recordedPoints.length - 1];
+      if (prev.lat !== curr.lat || prev.lng !== curr.lng) {
+        return calculateBearingDegrees(prev, curr);
+      }
+    }
+    return activeTrailPosition.bearingToNextPostDeg;
+  }, [recordedPoints, activeTrailPosition.bearingToNextPostDeg]);
+
   return (
     <div className="min-h-screen bg-[#F7F8FA] text-slate-900 dark:bg-[#0B0F14] dark:text-slate-100 flex flex-col">
       {/* Required Google Maps Platform Demo Key Quota Banner */}
@@ -617,6 +730,26 @@ export default function App() {
           </div>
         </div>
       </div>
+
+      {/* Glanceable Active Climb Status Bar (visible across all tabs for quick field reading) */}
+      <ActiveClimbBar
+        mountain={selectedMountain}
+        isTracking={isTracking}
+        hasSessionProgress={hasSessionProgress}
+        hikerElevationM={hikerElevationM}
+        elapsedSeconds={elapsedSeconds}
+        trailPosition={activeTrailPosition}
+        snapshot={activeClimbSnapshot}
+        liveHeartRateBpm={liveHeartRateBpm}
+        onStartOrResume={handleStartTracking}
+        onPause={() => setIsTracking(false)}
+        onOpenFocusCockpit={() => setFocusCockpitOpen(true)}
+        onOpenMapTab={() => {
+          setActiveTab('peta');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+        isOnMapTab={activeTab === 'peta'}
+      />
 
       {/* Main Content Area */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-3.5 sm:px-6 py-4 sm:py-8 pb-24 md:pb-12">
@@ -780,6 +913,42 @@ export default function App() {
           );
         })}
       </nav>
+
+      {/* Full-Readability Mode Fokus Mendaki Cockpit */}
+      <ActiveClimbCockpitModal
+        isOpen={focusCockpitOpen}
+        onClose={() => setFocusCockpitOpen(false)}
+        mountain={selectedMountain}
+        weather={activeWeather}
+        isTracking={isTracking}
+        trackingSource={trackingSource}
+        onChangeTrackingSource={setTrackingSource}
+        hikerCoords={hikerCoords}
+        hikerElevationM={hikerElevationM}
+        distanceTrackedKm={distanceTrackedKm}
+        elevationGainM={elevationGainM}
+        elapsedSeconds={elapsedSeconds}
+        recordedPoints={recordedPoints}
+        hikerHeadingDeg={activeHikerHeadingDeg}
+        selectedPost={selectedPost}
+        onSelectPost={setSelectedPost}
+        mapEngine={mapEngine}
+        onChangeMapEngine={setMapEngine}
+        isOfflineMode={isOfflineMode}
+        onToggleOfflineMode={() => setIsOfflineMode((v) => !v)}
+        canSaveTrack={recordedPoints.length >= 2}
+        trailPosition={activeTrailPosition}
+        snapshot={activeClimbSnapshot}
+        liveHeartRateBpm={liveHeartRateBpm}
+        onStartOrResume={handleStartTracking}
+        onPause={() => setIsTracking(false)}
+        onSaveTrack={handleSaveTrack}
+        onOpenMap={() => {
+          setActiveTab('peta');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+        onOpenSos={() => setSosOpen(true)}
+      />
 
       {/* Global Emergency SOS Modal */}
       <SosModal

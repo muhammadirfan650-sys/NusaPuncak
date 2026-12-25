@@ -7,6 +7,7 @@ import {
   useAdvancedMarkerRef,
   useMap,
 } from '@vis.gl/react-google-maps';
+import { LocateFixed } from 'lucide-react';
 import { Coordinates, HikingPost, MountainInfo, TrackPoint } from '../types/hiking';
 import { TrailPositionStatus } from '../utils/hikingMath';
 import { OfflineTopoMap } from './OfflineTopoMap';
@@ -23,6 +24,7 @@ interface LiveTrailMapProps {
   isTracking: boolean;
   trailPosition: TrailPositionStatus;
   hikerHeadingDeg: number | null;
+  compact?: boolean;
 }
 
 interface GmpPolylineInstance {
@@ -50,7 +52,9 @@ const TrailPolylines: React.FC<{
   posts: HikingPost[];
   recordedPoints: TrackPoint[];
   mountainCenter: Coordinates;
-}> = ({ posts, recordedPoints, mountainCenter }) => {
+  hikerCoords: Coordinates | null;
+  followGps: boolean;
+}> = ({ posts, recordedPoints, mountainCenter, hikerCoords, followGps }) => {
   const map = useMap();
   const routePolylineRef = useRef<GmpPolylineInstance | null>(null);
   const trackPolylineRef = useRef<GmpPolylineInstance | null>(null);
@@ -61,6 +65,12 @@ const TrailPolylines: React.FC<{
     map.panTo(mountainCenter);
     map.setZoom(13);
   }, [map, mountainCenter.lat, mountainCenter.lng]);
+
+  // Follow live hiker position smoothly when followGps is enabled
+  useEffect(() => {
+    if (!map || !followGps || !hikerCoords) return;
+    map.panTo(hikerCoords);
+  }, [map, followGps, hikerCoords?.lat, hikerCoords?.lng]);
 
   // Render main hiking trail polyline imperatively in useRef
   useEffect(() => {
@@ -188,9 +198,17 @@ export const LiveTrailMap: React.FC<LiveTrailMapProps> = ({
   isTracking,
   trailPosition,
   hikerHeadingDeg,
+  compact = false,
 }) => {
   const apiKey = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined) || '';
   const [mapsUnavailable, setMapsUnavailable] = useState(false);
+  const [followGps, setFollowGps] = useState(false);
+
+  useEffect(() => {
+    if (isTracking) {
+      setFollowGps(true);
+    }
+  }, [isTracking]);
 
   useEffect(() => {
     const onQuota = () => setMapsUnavailable(true);
@@ -213,6 +231,7 @@ export const LiveTrailMap: React.FC<LiveTrailMapProps> = ({
         isTracking={isTracking}
         trailPosition={trailPosition}
         hikerHeadingDeg={hikerHeadingDeg}
+        compact={compact}
       />
     );
   }
@@ -220,7 +239,9 @@ export const LiveTrailMap: React.FC<LiveTrailMapProps> = ({
   return (
     <div
       data-testid="google-live-map"
-      className="relative w-full h-[360px] sm:h-[460px] lg:h-[560px] rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800"
+      className={`relative w-full ${
+        compact ? 'h-[310px] sm:h-[340px]' : 'h-[360px] sm:h-[460px] lg:h-[560px]'
+      } rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800`}
     >
       <APIProvider apiKey={apiKey} language="id" region="ID" libraries={['marker']}>
         <GoogleMap
@@ -235,11 +256,14 @@ export const LiveTrailMap: React.FC<LiveTrailMapProps> = ({
           mapTypeControl={false}
           colorScheme={isDark ? 'DARK' : 'LIGHT'}
           internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
+          onDragstart={() => setFollowGps(false)}
         >
           <TrailPolylines
             posts={mountain.posts}
             recordedPoints={recordedPoints}
             mountainCenter={mountain.center}
+            hikerCoords={hikerCoords}
+            followGps={followGps}
           />
 
           {mountain.posts.map((post, idx) => (
@@ -263,6 +287,23 @@ export const LiveTrailMap: React.FC<LiveTrailMapProps> = ({
           )}
         </GoogleMap>
       </APIProvider>
+
+      {hikerCoords && (
+        <button
+          type="button"
+          onClick={() => setFollowGps((v) => !v)}
+          aria-label="Ikuti posisi GPS di peta online"
+          title={followGps ? 'Auto-ikuti GPS aktif' : 'Pusatkan ke posisi saya'}
+          className={`absolute top-3 left-3 min-h-[38px] px-3 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 shadow-md transition-colors ${
+            followGps
+              ? 'bg-sky-500 text-white border-sky-400'
+              : 'bg-white/95 dark:bg-[#0B0F14]/95 text-slate-800 dark:text-slate-100 border-slate-200 dark:border-slate-700'
+          }`}
+        >
+          <LocateFixed className="w-3.5 h-3.5" />
+          {followGps ? 'Mengikuti GPS' : 'Posisi Saya'}
+        </button>
+      )}
     </div>
   );
 };
