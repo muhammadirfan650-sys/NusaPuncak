@@ -1,0 +1,666 @@
+import {
+  Coordinates,
+  EmergencyCondition,
+  HikingPost,
+  LogisticsItem,
+  MountainInfo,
+  TrackPoint,
+} from '../types/hiking';
+
+const EARTH_RADIUS_KM = 6371;
+
+export function toRadians(deg: number): number {
+  return (deg * Math.PI) / 180;
+}
+
+/**
+ * Computes great-circle distance in kilometers between two WGS84 coordinates.
+ */
+export function haversineDistanceKm(a: Coordinates, b: Coordinates): number {
+  const dLat = toRadians(b.lat - a.lat);
+  const dLng = toRadians(b.lng - a.lng);
+  const lat1 = toRadians(a.lat);
+  const lat2 = toRadians(b.lat);
+
+  const h =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) ** 2;
+  return 2 * EARTH_RADIUS_KM * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+/**
+ * Calculates total ascent (elevation gain) and descent across a sequence of posts.
+ */
+export function calculateElevationProfileStats(posts: HikingPost[]): {
+  totalAscentM: number;
+  totalDescentM: number;
+  minElevationM: number;
+  maxElevationM: number;
+  totalEstimatedMinutes: number;
+} {
+  if (posts.length === 0) {
+    return {
+      totalAscentM: 0,
+      totalDescentM: 0,
+      minElevationM: 0,
+      maxElevationM: 0,
+      totalEstimatedMinutes: 0,
+    };
+  }
+
+  let totalAscentM = 0;
+  let totalDescentM = 0;
+  let minElevationM = posts[0].elevationM;
+  let maxElevationM = posts[0].elevationM;
+  let totalEstimatedMinutes = 0;
+
+  for (let i = 0; i < posts.length; i++) {
+    const elev = posts[i].elevationM;
+    if (elev < minElevationM) minElevationM = elev;
+    if (elev > maxElevationM) maxElevationM = elev;
+    totalEstimatedMinutes += posts[i].estimatedMinutesFromPrev;
+
+    if (i > 0) {
+      const diff = elev - posts[i - 1].elevationM;
+      if (diff > 0) totalAscentM += diff;
+      else totalDescentM += Math.abs(diff);
+    }
+  }
+
+  return {
+    totalAscentM,
+    totalDescentM,
+    minElevationM,
+    maxElevationM,
+    totalEstimatedMinutes,
+  };
+}
+
+export interface TrailPositionStatus {
+  nearestPost: HikingPost;
+  distanceToNearestKm: number;
+  nextPost: HikingPost | null;
+  distanceToNextKm: number | null;
+  isOffTrack: boolean;
+  deviationMeters: number;
+  nearestTrailPoint: Coordinates;
+  bearingToTrailDeg: number;
+  compassToTrail: string;
+  bearingToNextPostDeg: number | null;
+  compassToNextPost: string | null;
+  trailProgressPercent: number;
+}
+
+/**
+ * Computes initial compass bearing in degrees [0, 360) clockwise from true North.
+ */
+export function calculateBearingDegrees(from: Coordinates, to: Coordinates): number {
+  const lat1 = toRadians(from.lat);
+  const lat2 = toRadians(to.lat);
+  const dLng = toRadians(to.lng - from.lng);
+
+  const y = Math.sin(dLng) * Math.cos(lat2);
+  const x =
+    Math.cos(lat1) * Math.sin(lat2) -
+    Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLng);
+  const raw = (Math.atan2(y, x) * 180) / Math.PI;
+  return Math.round((raw + 360) % 360);
+}
+
+/**
+ * Converts a compass bearing in degrees [0, 360) into an Indonesian 8-wind direction label.
+ */
+export function bearingToCompassLabel(deg: number): string {
+  const labels = [
+    'Utara',
+    'Timur Laut',
+    'Timur',
+    'Tenggara',
+    'Selatan',
+    'Barat Daya',
+    'Barat',
+    'Barat Laut',
+  ];
+  const normalized = ((deg % 360) + 360) % 360;
+  const idx = Math.round(normalized / 45) % 8;
+  return labels[idx];
+}
+
+/**
+ * Finds the nearest hiking post, projected point on the official trail polyline,
+ * off-track deviation in meters, compass bearing back to trail / to next post, and progress %.
+ */
+export function evaluateTrailPosition(
+  current: Coordinates,
+  posts: HikingPost[],
+  offTrackThresholdKm = 0.25
+): TrailPositionStatus {
+  let nearestPost = posts[0];
+  let nearestIndex = 0;
+  let minDist = haversineDistanceKm(current, posts[0].coordinates);
+
+  for (let i = 1; i < posts.length; i++) {
+    const d = haversineDistanceKm(current, posts[i].coordinates);
+    if (d < minDist) {
+      minDist = d;
+      nearestPost = posts[i];
+      nearestIndex = i;
+    }
+  }
+
+  let minSegmentDist = minDist;
+  let nearestTrailPoint: Coordinates = { ...nearestPost.coordinates };
+  let projectedKm = nearestPost.cumulativeKm;
+  let bestSegmentIndex = Math.min(nearestIndex, Math.max(0, posts.length - 2));
+
+  for (let i = 0; i < posts.length - 1; i++) {
+    const seg = projectPointToSegment(current, posts[i].coordinates, posts[i + 1].coordinates);
+    if (seg.distanceKm < minSegmentDist) {
+      minSegmentDist = seg.distanceKm;
+      nearestTrailPoint = seg.projected;
+      bestSegmentIndex = i;
+      const segSpanKm = posts[i + 1].cumulativeKm - posts[i].cumulativeKm;
+      projectedKm = posts[i].cumulativeKm + seg.t * segSpanKm;
+    }
+  }
+
+  const nextPost =
+    posts.length > 1
+      ? bestSegmentIndex + 1 < posts.length
+        ? posts[bestSegmentIndex + 1]
+        : null
+      : null;
+  const distanceToNextKm = nextPost ? haversineDistanceKm(current, nextPost.coordinates) : null;
+  const bearingToTrailDeg = calculateBearingDegrees(current, nearestTrailPoint);
+  const bearingToNextPostDeg = nextPost
+    ? calculateBearingDegrees(current, nextPost.coordinates)
+    : null;
+  const totalKm = posts[posts.length - 1]?.cumulativeKm || 1;
+  const trailProgressPercent = Math.max(
+    0,
+    Math.min(100, Math.round((projectedKm / totalKm) * 100))
+  );
+
+  return {
+    nearestPost,
+    distanceToNearestKm: minDist,
+    nextPost,
+    distanceToNextKm,
+    isOffTrack: minSegmentDist > offTrackThresholdKm,
+    deviationMeters: Math.round(minSegmentDist * 1000),
+    nearestTrailPoint,
+    bearingToTrailDeg,
+    compassToTrail: bearingToCompassLabel(bearingToTrailDeg),
+    bearingToNextPostDeg,
+    compassToNextPost:
+      bearingToNextPostDeg !== null ? bearingToCompassLabel(bearingToNextPostDeg) : null,
+    trailProgressPercent,
+  };
+}
+
+function projectPointToSegment(
+  p: Coordinates,
+  a: Coordinates,
+  b: Coordinates
+): { projected: Coordinates; distanceKm: number; t: number } {
+  const dx = b.lng - a.lng;
+  const dy = b.lat - a.lat;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq === 0) {
+    return { projected: { ...a }, distanceKm: haversineDistanceKm(p, a), t: 0 };
+  }
+
+  const t = Math.max(0, Math.min(1, ((p.lng - a.lng) * dx + (p.lat - a.lat) * dy) / lenSq));
+  const projected: Coordinates = {
+    lat: a.lat + t * dy,
+    lng: a.lng + t * dx,
+  };
+  return {
+    projected,
+    distanceKm: haversineDistanceKm(p, projected),
+    t,
+  };
+}
+
+/**
+ * Interpolates a simulated hiker coordinate and elevation along the trail posts for progress in [0, 1].
+ */
+export function interpolateTrailProgress(
+  posts: HikingPost[],
+  progress: number
+): { coordinates: Coordinates; elevationM: number; cumulativeKm: number } {
+  if (posts.length === 0) {
+    return { coordinates: { lat: 0, lng: 0 }, elevationM: 0, cumulativeKm: 0 };
+  }
+  const clamped = Math.max(0, Math.min(1, progress));
+  if (posts.length === 1 || clamped === 0) {
+    return {
+      coordinates: { ...posts[0].coordinates },
+      elevationM: posts[0].elevationM,
+      cumulativeKm: posts[0].cumulativeKm,
+    };
+  }
+  if (clamped === 1) {
+    const last = posts[posts.length - 1];
+    return {
+      coordinates: { ...last.coordinates },
+      elevationM: last.elevationM,
+      cumulativeKm: last.cumulativeKm,
+    };
+  }
+
+  const totalKm = posts[posts.length - 1].cumulativeKm || 1;
+  const targetKm = clamped * totalKm;
+
+  for (let i = 0; i < posts.length - 1; i++) {
+    const pA = posts[i];
+    const pB = posts[i + 1];
+    if (targetKm >= pA.cumulativeKm && targetKm <= pB.cumulativeKm) {
+      const segSpan = pB.cumulativeKm - pA.cumulativeKm || 1;
+      const ratio = (targetKm - pA.cumulativeKm) / segSpan;
+      return {
+        coordinates: {
+          lat: pA.coordinates.lat + (pB.coordinates.lat - pA.coordinates.lat) * ratio,
+          lng: pA.coordinates.lng + (pB.coordinates.lng - pA.coordinates.lng) * ratio,
+        },
+        elevationM: Math.round(pA.elevationM + (pB.elevationM - pA.elevationM) * ratio),
+        cumulativeKm: Number(targetKm.toFixed(2)),
+      };
+    }
+  }
+
+  const last = posts[posts.length - 1];
+  return {
+    coordinates: { ...last.coordinates },
+    elevationM: last.elevationM,
+    cumulativeKm: last.cumulativeKm,
+  };
+}
+
+/**
+ * Adjusts temperature for summit elevation using standard environmental lapse rate (-0.65 C per 100m).
+ */
+export function estimateSummitTemperatureC(
+  baseTempC: number,
+  baseElevationM: number,
+  summitElevationM: number
+): number {
+  const deltaM = Math.max(0, summitElevationM - baseElevationM);
+  const adjusted = baseTempC - (deltaM / 100) * 0.65;
+  return Number(adjusted.toFixed(1));
+}
+
+/**
+ * Computes apparent wind-chill feels-like temperature and mountain hypothermia risk level.
+ */
+export function assessHypothermiaRisk(
+  tempC: number,
+  windKmh: number,
+  precipChancePercent: number
+): {
+  feelsLikeC: number;
+  risk: 'Rendah' | 'Sedang' | 'Tinggi' | 'Ekstrem';
+} {
+  let feelsLikeC = tempC;
+  if (tempC <= 12 && windKmh >= 4.8) {
+    feelsLikeC =
+      13.12 +
+      0.6215 * tempC -
+      11.37 * Math.pow(windKmh, 0.16) +
+      0.3965 * tempC * Math.pow(windKmh, 0.16);
+  }
+  const wetPenalty = precipChancePercent >= 60 ? 2.5 : precipChancePercent >= 35 ? 1.0 : 0;
+  const effectiveC = feelsLikeC - wetPenalty;
+  const roundedFeels = Number(feelsLikeC.toFixed(1));
+
+  if (effectiveC <= 0) return { feelsLikeC: roundedFeels, risk: 'Ekstrem' };
+  if (effectiveC <= 5) return { feelsLikeC: roundedFeels, risk: 'Tinggi' };
+  if (effectiveC <= 10) return { feelsLikeC: roundedFeels, risk: 'Sedang' };
+  return { feelsLikeC: roundedFeels, risk: 'Rendah' };
+}
+
+/**
+ * Aggregates logistics weights and calculates recommended daily water and calories.
+ */
+export function calculateLogisticsSummary(
+  items: LogisticsItem[],
+  hikersCount: number,
+  durationDays: number,
+  elevationM: number
+): {
+  totalWeightKg: number;
+  packedWeightKg: number;
+  personalWeightKg: number;
+  teamWeightPerHikerKg: number;
+  packedCount: number;
+  totalCount: number;
+  essentialRemaining: number;
+  recommendedWaterLitersTotal: number;
+  recommendedCaloriesPerHikerPerDay: number;
+  loadStatus: 'Ringan' | 'Ideal' | 'Berat';
+} {
+  const safeHikers = Math.max(1, hikersCount);
+  const safeDays = Math.max(1, durationDays);
+
+  let totalGrams = 0;
+  let packedGrams = 0;
+  let personalGrams = 0;
+  let teamGrams = 0;
+  let packedCount = 0;
+  let essentialRemaining = 0;
+
+  for (const item of items) {
+    const itemTotalGrams = item.weightGrams * item.quantity;
+    totalGrams += itemTotalGrams;
+    if (item.packed) {
+      packedGrams += itemTotalGrams;
+      packedCount++;
+    } else if (item.essential) {
+      essentialRemaining++;
+    }
+    if (item.scope === 'Pribadi') {
+      personalGrams += itemTotalGrams;
+    } else {
+      teamGrams += itemTotalGrams;
+    }
+  }
+
+  const totalWeightKg = Number((totalGrams / 1000).toFixed(2));
+  const packedWeightKg = Number((packedGrams / 1000).toFixed(2));
+  const personalWeightKg = Number((personalGrams / 1000).toFixed(2));
+  const teamWeightPerHikerKg = Number((teamGrams / safeHikers / 1000).toFixed(2));
+  const perHikerCarryKg = personalWeightKg + teamWeightPerHikerKg;
+
+  const waterPerHikerPerDayL = elevationM >= 3200 ? 3.5 : 3.0;
+  const recommendedWaterLitersTotal = Number(
+    (waterPerHikerPerDayL * safeHikers * safeDays).toFixed(1)
+  );
+  const recommendedCaloriesPerHikerPerDay = elevationM >= 3200 ? 3400 : 2900;
+
+  let loadStatus: 'Ringan' | 'Ideal' | 'Berat' = 'Ideal';
+  if (perHikerCarryKg < 8) loadStatus = 'Ringan';
+  else if (perHikerCarryKg > 15) loadStatus = 'Berat';
+
+  return {
+    totalWeightKg,
+    packedWeightKg,
+    personalWeightKg,
+    teamWeightPerHikerKg,
+    packedCount,
+    totalCount: items.length,
+    essentialRemaining,
+    recommendedWaterLitersTotal,
+    recommendedCaloriesPerHikerPerDay,
+    loadStatus,
+  };
+}
+
+/**
+ * Formats decimal degrees into DMS string suitable for Indonesian SAR radio/SMS reports.
+ */
+export function formatCoordinateDMS(value: number, isLat: boolean): string {
+  const hemisphere = isLat ? (value >= 0 ? 'LU' : 'LS') : value >= 0 ? 'BT' : 'BB';
+  const abs = Math.abs(value);
+  const deg = Math.floor(abs);
+  const minFloat = (abs - deg) * 60;
+  const min = Math.floor(minFloat);
+  const sec = ((minFloat - min) * 60).toFixed(1);
+  return `${deg}°${String(min).padStart(2, '0')}'${sec.padStart(4, '0')}" ${hemisphere}`;
+}
+
+/**
+ * Builds a structured Indonesian SAR emergency SMS/WhatsApp message.
+ */
+export function buildSosMessage(params: {
+  mountain: MountainInfo;
+  condition: EmergencyCondition;
+  coordinates: Coordinates;
+  elevationM: number;
+  nearestPostName: string;
+  hikerName: string;
+  partySize: number;
+  note: string;
+}): string {
+  const latStr = params.coordinates.lat.toFixed(6);
+  const lngStr = params.coordinates.lng.toFixed(6);
+  const dmsLat = formatCoordinateDMS(params.coordinates.lat, true);
+  const dmsLng = formatCoordinateDMS(params.coordinates.lng, false);
+
+  return [
+    `[SOS DARURAT PENDAKIAN - NUSAPUNCAK]`,
+    `Kondisi: ${params.condition}`,
+    `Lokasi: ${params.mountain.name} (${params.mountain.mainRoute})`,
+    `Pos Terdekat: ${params.nearestPostName}`,
+    `Koordinat: ${latStr}, ${lngStr} (${dmsLat}, ${dmsLng})`,
+    `Elevasi: ${Math.round(params.elevationM)} mdpl`,
+    `Pelapor: ${params.hikerName.trim() || 'Pendaki'} (${params.partySize} orang)`,
+    params.note.trim() ? `Catatan: ${params.note.trim()}` : null,
+    `Peta: https://maps.google.com/?q=${latStr},${lngStr}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+/**
+ * Generates a valid GPX 1.1 XML string from recorded track points for offline GPS export.
+ */
+export function generateGpxXml(
+  mountainName: string,
+  routeName: string,
+  points: TrackPoint[]
+): string {
+  const safeName = `${mountainName} - ${routeName}`.replace(/[<>&'"]/g, '');
+  const trkpts = points
+    .map(
+      (pt) =>
+        `      <trkpt lat="${pt.lat.toFixed(6)}" lon="${pt.lng.toFixed(6)}"><ele>${Math.round(
+          pt.elevationM
+        )}</ele><time>${new Date(pt.timestamp).toISOString()}</time></trkpt>`
+    )
+    .join('\n');
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="NusaPuncak" xmlns="http://www.topografix.com/GPX/1/1">
+  <trk>
+    <name>${safeName}</name>
+    <trkseg>
+${trkpts}
+    </trkseg>
+  </trk>
+</gpx>`;
+}
+
+export function formatDurationCompact(totalMinutes: number): string {
+  const hrs = Math.floor(totalMinutes / 60);
+  const mins = totalMinutes % 60;
+  if (hrs === 0) return `${mins} mnt`;
+  if (mins === 0) return `${hrs} jam`;
+  return `${hrs}j ${mins}m`;
+}
+
+export function formatStopwatch(totalSeconds: number): string {
+  const h = Math.floor(totalSeconds / 3600);
+  const m = Math.floor((totalSeconds % 3600) / 60);
+  const s = totalSeconds % 60;
+  return [h, m, s].map((v) => String(v).padStart(2, '0')).join(':');
+}
+
+/**
+ * Resolves a MountainInfo object merged with the selected BasecampRoute's posts, route info, and contacts.
+ */
+export function resolveMountainBasecamp(
+  mountain: MountainInfo,
+  basecampId?: string | null
+): MountainInfo {
+  const chosen =
+    mountain.basecamps.find((b) => b.id === basecampId) || mountain.basecamps[0];
+  if (!chosen) return mountain;
+
+  return {
+    ...mountain,
+    mainRoute: chosen.routeLabel,
+    alternativeRoutes: mountain.basecamps
+      .filter((b) => b.id !== chosen.id)
+      .map((b) => b.routeLabel),
+    difficulty: chosen.difficulty,
+    status: chosen.status,
+    totalDistanceRoundTripKm: chosen.totalDistanceRoundTripKm,
+    estimatedDuration: chosen.estimatedDuration,
+    recommendedDays: chosen.recommendedDays,
+    simaksiFeeIdr: chosen.simaksiFeeIdr,
+    waterAvailability: chosen.waterAvailability,
+    hasWaterOnTrail: chosen.hasWaterOnTrail,
+    basecampContact: chosen.basecampContact,
+    center: chosen.center,
+    posts: chosen.posts,
+    activeBasecamp: chosen,
+  };
+}
+
+/**
+ * Creates a default Indonesian hiking logistics checklist tailored to a mountain, active basecamp, and team size.
+ */
+export function buildDefaultLogistics(
+  mountain: MountainInfo,
+  hikersCount: number,
+  durationDays: number
+): LogisticsItem[] {
+  const highAltitude = mountain.elevationM >= 3100;
+  const noWaterRoute = mountain.hasWaterOnTrail === false;
+  const waterLitersPerHiker = noWaterRoute ? 4 : Math.max(2, durationDays + 1);
+
+  return [
+    {
+      id: 'item-jaket',
+      name: highAltitude ? 'Jaket Gunung Insulasi / Bulu Angsa' : 'Jaket Windproof / Polar',
+      category: 'Pribadi & Pakaian',
+      quantity: 1,
+      unit: 'pcs',
+      weightGrams: highAltitude ? 650 : 450,
+      packed: true,
+      essential: true,
+      scope: 'Pribadi',
+    },
+    {
+      id: 'item-sb',
+      name: highAltitude ? 'Sleeping Bag Comfort 0°C' : 'Sleeping Bag Comfort 5°C',
+      category: 'Pribadi & Pakaian',
+      quantity: 1,
+      unit: 'pcs',
+      weightGrams: highAltitude ? 1100 : 850,
+      packed: true,
+      essential: true,
+      scope: 'Pribadi',
+    },
+    {
+      id: 'item-jashujan',
+      name: 'Jas Hujan Setelan / Ponco',
+      category: 'Pribadi & Pakaian',
+      quantity: 1,
+      unit: 'set',
+      weightGrams: 320,
+      packed: true,
+      essential: true,
+      scope: 'Pribadi',
+    },
+    {
+      id: 'item-headlamp',
+      name: 'Headlamp + Baterai Cadangan',
+      category: 'Navigasi & P3K',
+      quantity: 1,
+      unit: 'set',
+      weightGrams: 180,
+      packed: true,
+      essential: true,
+      scope: 'Pribadi',
+    },
+    {
+      id: 'item-tenda',
+      name: `Tenda Double-Layer (Kapasitas ${Math.min(4, Math.max(2, hikersCount))}P)`,
+      category: 'Shelter & Masak',
+      quantity: Math.ceil(hikersCount / 3),
+      unit: 'unit',
+      weightGrams: 2450,
+      packed: false,
+      essential: true,
+      scope: 'Kelompok',
+    },
+    {
+      id: 'item-kompor',
+      name: 'Kompor Ultralight + Nesting',
+      category: 'Shelter & Masak',
+      quantity: 1,
+      unit: 'set',
+      weightGrams: 540,
+      packed: false,
+      essential: true,
+      scope: 'Kelompok',
+    },
+    {
+      id: 'item-gas',
+      name: 'Tabung Gas Kaleng (230g)',
+      category: 'Shelter & Masak',
+      quantity: Math.max(1, durationDays),
+      unit: 'kaleng',
+      weightGrams: 350,
+      packed: false,
+      essential: true,
+      scope: 'Kelompok',
+    },
+    {
+      id: 'item-air',
+      name: noWaterRoute ? 'Air Minum Penuh (Jalur Tanpa Sumber Air)' : 'Air Minum / Water Bladder',
+      category: 'Konsumsi & Air',
+      quantity: waterLitersPerHiker,
+      unit: 'liter',
+      weightGrams: 1000,
+      packed: false,
+      essential: true,
+      scope: 'Pribadi',
+    },
+    {
+      id: 'item-logistik-makan',
+      name: 'Paket Makanan Berat (Beras / Lauk Kering)',
+      category: 'Konsumsi & Air',
+      quantity: durationDays * hikersCount,
+      unit: 'porsi',
+      weightGrams: 320,
+      packed: false,
+      essential: true,
+      scope: 'Kelompok',
+    },
+    {
+      id: 'item-snack',
+      name: 'Camilan Energi (Kurma, Cokelat, Elektrolit)',
+      category: 'Konsumsi & Air',
+      quantity: durationDays,
+      unit: 'paket',
+      weightGrams: 250,
+      packed: true,
+      essential: false,
+      scope: 'Pribadi',
+    },
+    {
+      id: 'item-p3k',
+      name: 'Kotak P3K + Emergency Blanket + Peluit',
+      category: 'Navigasi & P3K',
+      quantity: 1,
+      unit: 'kit',
+      weightGrams: 290,
+      packed: true,
+      essential: true,
+      scope: 'Pribadi',
+    },
+    {
+      id: 'item-powerbank',
+      name: 'Powerbank 20.000 mAh + Kabel Tahan Air',
+      category: 'Navigasi & P3K',
+      quantity: 1,
+      unit: 'unit',
+      weightGrams: 390,
+      packed: false,
+      essential: true,
+      scope: 'Pribadi',
+    },
+  ];
+}

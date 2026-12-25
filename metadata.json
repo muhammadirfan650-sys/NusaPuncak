@@ -1,0 +1,6 @@
+{
+  "name": "NusaPuncak — Navigasi Pendakian Gunung Indonesia",
+  "description": "Aplikasi pendakian gunung Indonesia dengan peta offline topografi, pelacakan GPS langsung, pos-pos pendakian lengkap, informasi cuaca real-time, manajemen logistik, mode gelap malam hari, dan sistem SOS darurat.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
