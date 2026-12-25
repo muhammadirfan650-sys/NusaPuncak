@@ -1,6 +1,6 @@
 import { MountainInfo, OfflinePackRecord, ResolvedTrailRoute } from '../types/hiking';
 
-const TRAIL_CACHE_STORAGE_KEY = 'mountblanc_osm_trails_v2';
+const TRAIL_CACHE_STORAGE_KEY = 'mountblanc_osm_trails_v3';
 const memoryTrailCache = new Map<string, ResolvedTrailRoute>();
 
 export function buildTrailRouteKey(mountainId: string, basecampId: string): string {

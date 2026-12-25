@@ -12,15 +12,25 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png'],
+        includeAssets: [
+          'favicon.ico',
+          'favicon-32x32.png',
+          'icon.svg',
+          'apple-touch-icon.png',
+          'icons/apple-touch-icon-180.png',
+          'icons/mountblanc-192.png',
+          'icons/mountblanc-512.png',
+          'icons/mountblanc-maskable-192.png',
+          'icons/mountblanc-maskable-512.png',
+        ],
         manifest: {
           id: '/',
           name: 'MountBlanc — Navigasi Pendakian Gunung',
           short_name: 'MountBlanc',
           description:
             'Navigasi pendakian gunung Indonesia dengan peta OpenTopoMap & Satelit Esri, peta kontur topo offline GeoJSON, live GPS, Mode Naik/Turun, GPX, dan SOS darurat.',
-          theme_color: '#0B0F14',
-          background_color: '#0B0F14',
+          theme_color: '#0B1622',
+          background_color: '#0B1622',
           display: 'standalone',
           orientation: 'portrait',
           scope: '/',
@@ -28,19 +38,25 @@ export default defineConfig(() => {
           lang: 'id',
           icons: [
             {
-              src: 'pwa-192x192.png',
+              src: '/icons/mountblanc-192.png',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: 'pwa-512x512.png',
+              src: '/icons/mountblanc-512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: 'pwa-maskable-512x512.png',
+              src: '/icons/mountblanc-maskable-192.png',
+              sizes: '192x192',
+              type: 'image/png',
+              purpose: 'maskable',
+            },
+            {
+              src: '/icons/mountblanc-maskable-512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',
@@ -48,6 +64,9 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          cleanupOutdatedCaches: true,
+          skipWaiting: true,
+          clientsClaim: true,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,json}'],
           globIgnores: ['assets/aistudio/**'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,

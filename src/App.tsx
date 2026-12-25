@@ -954,9 +954,9 @@ export default function App() {
   }, [recordedPoints, activeTrailPosition.bearingToNextPostDeg]);
 
   return (
-    <div className="min-h-screen bg-[#F7F8FA] text-slate-900 dark:bg-[#0B0F14] dark:text-slate-100 flex flex-col">
-      {/* Strict 3-Zone Top Bar Contract */}
-      <header className="sticky top-0 z-40 h-[52px] md:h-16 bg-white/92 dark:bg-[#0B0F14]/92 backdrop-blur-md border-b border-slate-200 dark:border-slate-800/90">
+    <div className="min-h-screen pt-[calc(52px+env(safe-area-inset-top))] md:pt-16 bg-[#F7F8FA] text-slate-900 dark:bg-[#0B0F14] dark:text-slate-100 flex flex-col">
+      {/* Strict 3-Zone Top Bar Contract — Fixed so MountBlanc & SOS Darurat stay permanently pinned while scrolling on mobile */}
+      <header className="fixed top-0 left-0 right-0 z-40 h-[calc(52px+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] md:h-16 md:pt-0 bg-white/95 dark:bg-[#0B0F14]/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800/90 shadow-xs">
         <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-4 md:gap-8">
           {/* Zone 1: Single-line Brand Wordmark */}
           <button

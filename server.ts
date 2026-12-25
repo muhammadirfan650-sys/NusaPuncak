@@ -387,7 +387,7 @@ async function startServer() {
       Math.abs(midLat) <= 90 &&
       Math.abs(midLng) <= 180;
 
-    const cacheKey = `v2:${startLat.toFixed(4)},${startLng.toFixed(4)}->${endLat.toFixed(4)},${endLng.toFixed(4)}${hasMid ? `|${midLat.toFixed(4)},${midLng.toFixed(4)}` : ''}`;
+    const cacheKey = `v3:${startLat.toFixed(4)},${startLng.toFixed(4)}->${endLat.toFixed(4)},${endLng.toFixed(4)}${hasMid ? `|${midLat.toFixed(4)},${midLng.toFixed(4)}` : ''}`;
     const cached = trailRouteCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
       res.json(cached.payload);
@@ -399,13 +399,15 @@ async function startServer() {
     const directKm = haversineMeters(start, end) / 1000;
 
     try {
-      let validated = await fetchValidatedOsrmRoute([start, end], expectedKm, directKm);
-      if (!validated && hasMid) {
-        validated = await fetchValidatedOsrmRoute(
-          [start, { lat: midLat, lng: midLng }, end],
-          expectedKm,
-          directKm
-        );
+      let validated = hasMid
+        ? await fetchValidatedOsrmRoute(
+            [start, { lat: midLat, lng: midLng }, end],
+            expectedKm,
+            directKm
+          )
+        : null;
+      if (!validated) {
+        validated = await fetchValidatedOsrmRoute([start, end], expectedKm, directKm);
       }
 
       if (validated) {
@@ -531,7 +533,15 @@ export class ErrorOverlay extends HTMLElement {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
+    app.use(
+      express.static(distDir, {
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('.webmanifest')) {
+            res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+          }
+        },
+      })
+    );
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));
     });
