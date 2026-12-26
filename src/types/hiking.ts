@@ -277,4 +277,49 @@ export type EmergencyCondition =
   | 'Kehabisan Air & Logistik'
   | 'Cuaca Ekstrem / Badai';
 
+export type MapOrientationMode = 'north-up' | 'heading-up';
+
+export type CompassSource = 'magnetometer' | 'gps-course' | 'simulasi';
+
+export type PersonalWaypointCategory =
+  | 'tenda'
+  | 'air'
+  | 'sinyal'
+  | 'persimpangan'
+  | 'bahaya';
+
+export interface PersonalWaypoint {
+  id: string;
+  mountainId: string;
+  basecampId: string;
+  category: PersonalWaypointCategory;
+  label: string;
+  note?: string;
+  coordinates: Coordinates;
+  elevationM: number;
+  createdAt: string;
+}
+
+export type TrailJunctionRiskLevel = 'tinggi' | 'sedang';
+
+export interface TrailJunctionWarning {
+  id: string;
+  mountainId: string;
+  basecampIds: string[];
+  anchorPostId: string;
+  name: string;
+  riskLevel: TrailJunctionRiskLevel;
+  correctDirectionAscent: string;
+  correctDirectionDescent: string;
+  wrongTurnHazard: string;
+  coordinates: Coordinates;
+  elevationM: number;
+}
+
+export type ActiveCompassTarget =
+  | { type: 'trail' }
+  | { type: 'trackback' }
+  | { type: 'waypoint'; waypointId: string };
+
 export type AppTab = 'gunung' | 'peta' | 'cuaca' | 'logistik' | 'riwayat';
+

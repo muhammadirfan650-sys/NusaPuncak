@@ -22,16 +22,21 @@ import {
   X,
 } from 'lucide-react';
 import {
+  ActiveCompassTarget,
   ClimbDirection,
+  CompassSource,
   Coordinates,
   GeoJsonFeatureCollection,
   HikingPost,
   MapEngineType,
+  MapOrientationMode,
   MountainInfo,
   OfflinePackRecord,
+  PersonalWaypoint,
   ResolvedTrailRoute,
   SavedTrackSession,
   TrackPoint,
+  TrailJunctionWarning,
 } from '../types/hiking';
 import {
   calculateBearingDegrees,
@@ -39,11 +44,18 @@ import {
   formatStopwatch,
   generateGpxXml,
 } from '../utils/hikingMath';
+import { CompassTargetSummary, NearbyJunctionAlert } from '../utils/antiLostNav';
 import { getCampAreasForPosts } from '../utils/mapLabels';
+import { CompassPermissionState } from '../hooks/useLiveCompass';
 import { OffTrackAlarmUiState } from './ActiveClimbPanel';
 import { ElevationProfile } from './ElevationProfile';
 import { GarminSyncCard } from './GarminSyncCard';
+import { LiveCompassCard } from './LiveCompassCard';
 import { LiveTrailMap } from './LiveTrailMap';
+import {
+  JunctionProximityBanner,
+  PersonalWaypointsAndJunctionsCard,
+} from './WaypointManagerSheet';
 
 interface MapTrackingViewProps {
   mountains: MountainInfo[];
@@ -93,6 +105,30 @@ interface MapTrackingViewProps {
   onClearCustomGpx?: () => void;
   storedGeoJson?: GeoJsonFeatureCollection | null;
   trailLoading?: boolean;
+  // Anti-lost navigation props
+  mapOrientation: MapOrientationMode;
+  onToggleMapOrientation: () => void;
+  compassHeadingDeg: number;
+  compassSource: CompassSource;
+  compassPermissionState: CompassPermissionState;
+  onRequestCompassPermission: () => void;
+  manualHeadingDeg: number | null;
+  onChangeManualHeading: (deg: number | null) => void;
+  compassTargetSummary: CompassTargetSummary;
+  activeCompassTarget: ActiveCompassTarget;
+  onResetTargetToTrail: () => void;
+  trackBackActive: boolean;
+  trackBackPath: Coordinates[] | null;
+  canActivateTrackBack: boolean;
+  onToggleTrackBack: () => void;
+  junctionWarnings: TrailJunctionWarning[];
+  nearbyJunctionAlert: NearbyJunctionAlert | null;
+  selectedJunctionId: string | null;
+  onSelectJunction: (junction: TrailJunctionWarning | null) => void;
+  personalWaypoints: PersonalWaypoint[];
+  onTargetWaypoint: (wp: PersonalWaypoint) => void;
+  onDeleteWaypoint: (id: string) => void;
+  onOpenAddWaypoint: () => void;
 }
 
 export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
@@ -142,6 +178,29 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
   onClearCustomGpx,
   storedGeoJson = null,
   trailLoading = false,
+  mapOrientation,
+  onToggleMapOrientation,
+  compassHeadingDeg,
+  compassSource,
+  compassPermissionState,
+  onRequestCompassPermission,
+  manualHeadingDeg,
+  onChangeManualHeading,
+  compassTargetSummary,
+  activeCompassTarget,
+  onResetTargetToTrail,
+  trackBackActive,
+  trackBackPath,
+  canActivateTrackBack,
+  onToggleTrackBack,
+  junctionWarnings,
+  nearbyJunctionAlert,
+  selectedJunctionId,
+  onSelectJunction,
+  personalWaypoints,
+  onTargetWaypoint,
+  onDeleteWaypoint,
+  onOpenAddWaypoint,
 }) => {
   const realTrailCoords =
     customGpxRoute && customGpxRoute.coordinates.length >= 2
@@ -349,6 +408,13 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
             </div>
           )}
 
+          {/* Curated Junction Proximity Alert Banner (triggered <= 120m from a hazardous fork) */}
+          <JunctionProximityBanner
+            nearbyAlert={nearbyJunctionAlert}
+            climbDirection={climbDirection}
+            onInspectJunction={(j) => onSelectJunction(j)}
+          />
+
           <LiveTrailMap
             mountain={selectedMountain}
             selectedPost={selectedPost}
@@ -366,6 +432,21 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
             storedGeoJson={storedGeoJson}
             trailLoading={trailLoading}
             batterySaver={batterySaverMode}
+            mapOrientation={mapOrientation}
+            onToggleMapOrientation={onToggleMapOrientation}
+            compassHeadingDeg={compassHeadingDeg}
+            trackBackPath={trackBackActive ? trackBackPath : null}
+            junctionWarnings={junctionWarnings}
+            selectedJunctionId={selectedJunctionId}
+            onSelectJunction={onSelectJunction}
+            personalWaypoints={personalWaypoints}
+            activeTargetWaypointId={
+              activeCompassTarget.type === 'waypoint' ? activeCompassTarget.waypointId : null
+            }
+            onTargetWaypoint={onTargetWaypoint}
+            onDeleteWaypoint={onDeleteWaypoint}
+            onOpenAddWaypoint={onOpenAddWaypoint}
+            climbDirection={climbDirection}
           />
 
           {/* Official Camp Areas Strip synced with Track Map */}
@@ -458,8 +539,28 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
           </div>
         </div>
 
-        {/* Right 4 Cols: Live GPS Tracker & Offline Pack Manager */}
+        {/* Right 4 Cols: Live Compass, GPS Tracker, Waypoints & Offline Pack Manager */}
         <div className="lg:col-span-4 space-y-5">
+          {/* Live Compass, Turn-by-Turn Guidance, Heading-Up Toggle & TrackBack */}
+          <LiveCompassCard
+            headingDeg={compassHeadingDeg}
+            compassSource={compassSource}
+            permissionState={compassPermissionState}
+            onRequestCompassPermission={onRequestCompassPermission}
+            manualHeadingDeg={manualHeadingDeg}
+            onChangeManualHeading={onChangeManualHeading}
+            mapOrientation={mapOrientation}
+            onToggleMapOrientation={onToggleMapOrientation}
+            targetSummary={compassTargetSummary}
+            activeCompassTarget={activeCompassTarget}
+            onResetTargetToTrail={onResetTargetToTrail}
+            trackBackActive={trackBackActive}
+            canActivateTrackBack={canActivateTrackBack}
+            onToggleTrackBack={onToggleTrackBack}
+            onOpenAddWaypoint={onOpenAddWaypoint}
+            batterySaver={batterySaverMode}
+          />
+
           {/* Live GPS Tracking Console */}
           <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A22] p-5 space-y-4">
             <div className="flex items-center justify-between gap-2">
@@ -720,6 +821,24 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
               </div>
             </div>
           </section>
+
+          {/* Curated Trail Junction Warnings & Offline Personal Waypoints */}
+          <PersonalWaypointsAndJunctionsCard
+            waypoints={personalWaypoints}
+            junctions={junctionWarnings}
+            referenceCoords={hikerCoords ?? selectedMountain.posts[0].coordinates}
+            activeTargetWaypointId={
+              activeCompassTarget.type === 'waypoint' ? activeCompassTarget.waypointId : null
+            }
+            climbDirection={climbDirection}
+            onTargetWaypoint={onTargetWaypoint}
+            onDeleteWaypoint={onDeleteWaypoint}
+            onOpenAddWaypoint={onOpenAddWaypoint}
+            onSelectJunction={(j) => {
+              onSelectJunction(j);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
 
           {/* Garmin Forerunner 165 & GPX Course Integration */}
           <GarminSyncCard

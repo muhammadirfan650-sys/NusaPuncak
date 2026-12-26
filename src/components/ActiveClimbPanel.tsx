@@ -27,23 +27,32 @@ import {
   X,
 } from 'lucide-react';
 import {
+  ActiveCompassTarget,
   ClimbDirection,
+  CompassSource,
   Coordinates,
   GeoJsonFeatureCollection,
   HikingPost,
   MapEngineType,
+  MapOrientationMode,
   MountainInfo,
   MountainWeatherData,
+  PersonalWaypoint,
   ResolvedTrailRoute,
   TrackPoint,
+  TrailJunctionWarning,
 } from '../types/hiking';
 import { ActiveClimbSnapshot } from '../utils/activeClimb';
+import { CompassTargetSummary, NearbyJunctionAlert } from '../utils/antiLostNav';
 import {
   formatDurationCompact,
   formatStopwatch,
   TrailPositionStatus,
 } from '../utils/hikingMath';
+import { CompassPermissionState } from '../hooks/useLiveCompass';
+import { LiveCompassCard } from './LiveCompassCard';
 import { LiveTrailMap } from './LiveTrailMap';
+import { JunctionProximityBanner } from './WaypointManagerSheet';
 
 export interface OffTrackAlarmUiState {
   isOffTrack: boolean;
@@ -342,6 +351,30 @@ interface ActiveClimbCockpitModalProps {
   customGpxRoute?: ResolvedTrailRoute | null;
   storedGeoJson?: GeoJsonFeatureCollection | null;
   trailLoading?: boolean;
+  // Anti-lost navigation props
+  mapOrientation: MapOrientationMode;
+  onToggleMapOrientation: () => void;
+  compassHeadingDeg: number;
+  compassSource: CompassSource;
+  compassPermissionState: CompassPermissionState;
+  onRequestCompassPermission: () => void;
+  manualHeadingDeg: number | null;
+  onChangeManualHeading: (deg: number | null) => void;
+  compassTargetSummary: CompassTargetSummary;
+  activeCompassTarget: ActiveCompassTarget;
+  onResetTargetToTrail: () => void;
+  trackBackActive: boolean;
+  trackBackPath: Coordinates[] | null;
+  canActivateTrackBack: boolean;
+  onToggleTrackBack: () => void;
+  junctionWarnings: TrailJunctionWarning[];
+  nearbyJunctionAlert: NearbyJunctionAlert | null;
+  selectedJunctionId: string | null;
+  onSelectJunction: (junction: TrailJunctionWarning | null) => void;
+  personalWaypoints: PersonalWaypoint[];
+  onTargetWaypoint: (wp: PersonalWaypoint) => void;
+  onDeleteWaypoint: (id: string) => void;
+  onOpenAddWaypoint: () => void;
 }
 
 export const ActiveClimbCockpitModal: React.FC<ActiveClimbCockpitModalProps> = ({
@@ -385,6 +418,29 @@ export const ActiveClimbCockpitModal: React.FC<ActiveClimbCockpitModalProps> = (
   customGpxRoute = null,
   storedGeoJson = null,
   trailLoading = false,
+  mapOrientation,
+  onToggleMapOrientation,
+  compassHeadingDeg,
+  compassSource,
+  compassPermissionState,
+  onRequestCompassPermission,
+  manualHeadingDeg,
+  onChangeManualHeading,
+  compassTargetSummary,
+  activeCompassTarget,
+  onResetTargetToTrail,
+  trackBackActive,
+  trackBackPath,
+  canActivateTrackBack,
+  onToggleTrackBack,
+  junctionWarnings,
+  nearbyJunctionAlert,
+  selectedJunctionId,
+  onSelectJunction,
+  personalWaypoints,
+  onTargetWaypoint,
+  onDeleteWaypoint,
+  onOpenAddWaypoint,
 }) => {
   if (!isOpen) return null;
 
@@ -600,6 +656,35 @@ export const ActiveClimbCockpitModal: React.FC<ActiveClimbCockpitModalProps> = (
           </div>
         )}
 
+        {/* Proximity Alert for Hazardous Trail Junctions (<= 120m) */}
+        <JunctionProximityBanner
+          nearbyAlert={nearbyJunctionAlert}
+          climbDirection={climbDirection}
+          onInspectJunction={(j) => onSelectJunction(j)}
+          compact={true}
+        />
+
+        {/* Compact Live Compass, Turn-by-Turn Arrow, Heading-Up Toggle, TrackBack & Quick Pin */}
+        <LiveCompassCard
+          headingDeg={compassHeadingDeg}
+          compassSource={compassSource}
+          permissionState={compassPermissionState}
+          onRequestCompassPermission={onRequestCompassPermission}
+          manualHeadingDeg={manualHeadingDeg}
+          onChangeManualHeading={onChangeManualHeading}
+          mapOrientation={mapOrientation}
+          onToggleMapOrientation={onToggleMapOrientation}
+          targetSummary={compassTargetSummary}
+          activeCompassTarget={activeCompassTarget}
+          onResetTargetToTrail={onResetTargetToTrail}
+          trackBackActive={trackBackActive}
+          canActivateTrackBack={canActivateTrackBack}
+          onToggleTrackBack={onToggleTrackBack}
+          onOpenAddWaypoint={onOpenAddWaypoint}
+          batterySaver={batterySaverMode}
+          compact={true}
+        />
+
         {/* Embedded Live Map (OpenTopoMap, Esri Satellite, or Local GeoJSON Offline Topo) */}
         <section
           data-testid="focus-live-map-section"
@@ -708,6 +793,21 @@ export const ActiveClimbCockpitModal: React.FC<ActiveClimbCockpitModalProps> = (
             trailLoading={trailLoading}
             batterySaver={batterySaverMode}
             compact={true}
+            mapOrientation={mapOrientation}
+            onToggleMapOrientation={onToggleMapOrientation}
+            compassHeadingDeg={compassHeadingDeg}
+            trackBackPath={trackBackActive ? trackBackPath : null}
+            junctionWarnings={junctionWarnings}
+            selectedJunctionId={selectedJunctionId}
+            onSelectJunction={onSelectJunction}
+            personalWaypoints={personalWaypoints}
+            activeTargetWaypointId={
+              activeCompassTarget.type === 'waypoint' ? activeCompassTarget.waypointId : null
+            }
+            onTargetWaypoint={onTargetWaypoint}
+            onDeleteWaypoint={onDeleteWaypoint}
+            onOpenAddWaypoint={onOpenAddWaypoint}
+            climbDirection={climbDirection}
           />
         </section>
 

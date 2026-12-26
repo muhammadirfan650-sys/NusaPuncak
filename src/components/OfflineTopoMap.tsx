@@ -4,30 +4,41 @@ import {
   ChevronUp,
   Compass,
   Droplets,
+  GitFork,
   LocateFixed,
+  MapPinPlus,
   Minus,
   Plus,
   RotateCcw,
   Tag,
   Tent,
+  Trash2,
   X,
 } from 'lucide-react';
 import {
+  ClimbDirection,
   Coordinates,
   GeoJsonContourFeature,
   GeoJsonFeatureCollection,
   HikingPost,
+  MapOrientationMode,
   MountainInfo,
+  PersonalWaypoint,
   ResolvedTrailRoute,
   TrackPoint,
+  TrailJunctionWarning,
 } from '../types/hiking';
 import {
   alignPostsToTrail,
   buildRealisticTrailPath,
+  calculateBearingDegrees,
+  haversineDistanceKm,
   TrailPositionStatus,
 } from '../utils/hikingMath';
 import { computeCollisionFreeLabels, getPostMapRole } from '../utils/mapLabels';
 import { buildLocalTopoGeoJson } from '../utils/offlineGeoJson';
+import { formatDistanceCompact, WAYPOINT_CATEGORY_META } from '../utils/antiLostNav';
+import { renderWaypointCategoryIcon } from './WaypointManagerSheet';
 
 interface OfflineTopoMapProps {
   mountain: MountainInfo;
@@ -45,6 +56,19 @@ interface OfflineTopoMapProps {
   trailLoading?: boolean;
   batterySaver?: boolean;
   compact?: boolean;
+  mapOrientation?: MapOrientationMode;
+  onToggleMapOrientation?: () => void;
+  compassHeadingDeg?: number;
+  trackBackPath?: Coordinates[] | null;
+  junctionWarnings?: TrailJunctionWarning[];
+  selectedJunctionId?: string | null;
+  onSelectJunction?: (junction: TrailJunctionWarning | null) => void;
+  personalWaypoints?: PersonalWaypoint[];
+  activeTargetWaypointId?: string | null;
+  onTargetWaypoint?: (wp: PersonalWaypoint) => void;
+  onDeleteWaypoint?: (id: string) => void;
+  onOpenAddWaypoint?: () => void;
+  climbDirection?: ClimbDirection;
 }
 
 const MIN_ZOOM = 0.75;
@@ -66,14 +90,32 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
   trailLoading = false,
   batterySaver = false,
   compact = false,
+  mapOrientation = 'north-up',
+  onToggleMapOrientation,
+  compassHeadingDeg = 0,
+  trackBackPath = null,
+  junctionWarnings = [],
+  selectedJunctionId = null,
+  onSelectJunction,
+  personalWaypoints = [],
+  activeTargetWaypointId = null,
+  onTargetWaypoint,
+  onDeleteWaypoint,
+  onOpenAddWaypoint,
+  climbDirection = 'naik',
 }) => {
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [autoFollow, setAutoFollow] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [sheetPostId, setSheetPostId] = useState<string | null>(selectedPostId);
+  const [sheetJunctionId, setSheetJunctionId] = useState<string | null>(selectedJunctionId);
+  const [sheetWaypointId, setSheetWaypointId] = useState<string | null>(null);
   const [sheetExpanded, setSheetExpanded] = useState(false);
   const [showLabels, setShowLabels] = useState(true);
+
+  const mapRotationDeg = mapOrientation === 'heading-up' ? -(compassHeadingDeg ?? 0) : 0;
+  const hasTrackBack = Boolean(trackBackPath && trackBackPath.length >= 2);
 
   const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const dragOriginRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -231,6 +273,16 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
     })
     .join(' ');
 
+  const trackBackPointsStr = useMemo(() => {
+    if (!hasTrackBack || !trackBackPath) return '';
+    return trackBackPath
+      .map((pt) => {
+        const { x, y } = projection.toXY(pt);
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      })
+      .join(' ');
+  }, [hasTrackBack, trackBackPath, projection]);
+
   const hikerXY = hikerCoords ? projection.toXY(hikerCoords) : null;
   const nearestTrailXY = hikerCoords
     ? projection.toXY(trailPosition.nearestTrailPoint)
@@ -247,12 +299,16 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
     setZoom(1);
     setPan({ x: 0, y: 0 });
     setSheetPostId(null);
+    setSheetJunctionId(null);
+    setSheetWaypointId(null);
     setSheetExpanded(false);
   }, [mountain.id, mountain.activeBasecamp?.id, customGpxRoute?.routeKey]);
 
   useEffect(() => {
     if (selectedPostId && alignedPosts.some((p) => p.id === selectedPostId)) {
       setSheetPostId(selectedPostId);
+      setSheetJunctionId(null);
+      setSheetWaypointId(null);
       const matched = alignedPosts.find((p) => p.id === selectedPostId);
       if (matched?.isCampRecommended) {
         setSheetExpanded(true);
@@ -261,9 +317,22 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
   }, [selectedPostId, alignedPosts]);
 
   useEffect(() => {
+    if (selectedJunctionId && junctionWarnings.some((j) => j.id === selectedJunctionId)) {
+      setSheetJunctionId(selectedJunctionId);
+      setSheetPostId(null);
+      setSheetWaypointId(null);
+    }
+  }, [selectedJunctionId, junctionWarnings]);
+
+  useEffect(() => {
     if (!autoFollow || !hikerXY) return;
-    setPan(clampPan((width / 2 - hikerXY.x) * zoom, (height / 2 - hikerXY.y) * zoom, zoom));
-  }, [autoFollow, hikerXY?.x, hikerXY?.y, zoom]);
+    const dx = hikerXY.x - width / 2;
+    const dy = hikerXY.y - height / 2;
+    const rad = (mapRotationDeg * Math.PI) / 180;
+    const rx = dx * Math.cos(rad) - dy * Math.sin(rad);
+    const ry = dx * Math.sin(rad) + dy * Math.cos(rad);
+    setPan(clampPan(-rx * zoom, -ry * zoom, zoom));
+  }, [autoFollow, hikerXY?.x, hikerXY?.y, zoom, mapRotationDeg]);
 
   const applyZoom = (nextRaw: number) => {
     const nextZoom = Number(Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, nextRaw)).toFixed(2));
@@ -372,18 +441,31 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
   const activeSheetPost = sheetPostId
     ? alignedPosts.find((p) => p.id === sheetPostId) ?? null
     : null;
+  const activeSheetJunction = sheetJunctionId
+    ? junctionWarnings.find((j) => j.id === sheetJunctionId) ?? null
+    : null;
+  const activeSheetWaypoint = sheetWaypointId
+    ? personalWaypoints.find((w) => w.id === sheetWaypointId) ?? null
+    : null;
 
-  // Collision-free readable labels in SVG space so Basecamp, Camp Areas, Summit & Pos are visible even at 1x zoom
+  // Collision-free readable labels in true visual SVG viewport space (stays overlap-free even in Heading-Up rotation)
   const placedSvgLabels = useMemo(() => {
     if (!showLabels) return [];
+    const rotRad = (mapRotationDeg * Math.PI) / 180;
+    const cosR = Math.cos(rotRad);
+    const sinR = Math.sin(rotRad);
     const inputs = alignedPosts.map((post, idx) => {
-      const { x, y } = projection.toXY(post.coordinates);
+      const raw = projection.toXY(post.coordinates);
+      const dx = (raw.x - width / 2) * zoom;
+      const dy = (raw.y - height / 2) * zoom;
+      const vx = width / 2 + pan.x + (dx * cosR - dy * sinR);
+      const vy = height / 2 + pan.y + (dx * sinR + dy * cosR);
       return {
         id: post.id,
         post,
         idx,
-        x,
-        y,
+        x: vx,
+        y: vy,
         isSelected: post.id === sheetPostId,
       };
     });
@@ -394,11 +476,13 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
       marginRight: 72,
       compact: compact,
     });
-  }, [showLabels, alignedPosts, projection, sheetPostId, width, height, compact]);
+  }, [showLabels, alignedPosts, projection, sheetPostId, width, height, compact, zoom, pan.x, pan.y, mapRotationDeg]);
 
   return (
     <div
       data-testid="offline-topo-map"
+      data-orientation={mapOrientation}
+      data-trackback={hasTrackBack ? 'true' : 'false'}
       data-trail-source={
         hasCustomGpx ? 'custom-gpx' : isRealTrail ? trailRoute?.source : 'direct-guide'
       }
@@ -423,7 +507,7 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
         aria-label={`Peta topografi vektor GeoJSON offline ${mountain.name}`}
       >
         <g
-          transform={`translate(${width / 2 + pan.x}, ${height / 2 + pan.y}) scale(${zoom}) translate(${-width / 2}, ${-height / 2})`}
+          transform={`translate(${width / 2 + pan.x}, ${height / 2 + pan.y}) rotate(${mapRotationDeg}) scale(${zoom}) translate(${-width / 2}, ${-height / 2})`}
         >
           {/* Coordinate Grid */}
           {[1, 2, 3, 4, 5, 6].map((i) => {
@@ -471,6 +555,11 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
                   <text
                     x={c.labelX}
                     y={c.labelY}
+                    transform={
+                      mapRotationDeg !== 0
+                        ? `rotate(${-mapRotationDeg} ${c.labelX} ${c.labelY})`
+                        : undefined
+                    }
                     className="text-[9.5px] font-mono tabular-nums pointer-events-none"
                     fill={isDark ? '#94A3B8' : '#786852'}
                   >
@@ -537,6 +626,29 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
               strokeLinecap="round"
               strokeLinejoin="round"
             />
+          )}
+
+          {/* TrackBack Reversed Breadcrumb Guidance Path */}
+          {hasTrackBack && trackBackPointsStr && (
+            <g data-testid="offline-trackback-trail">
+              <polyline
+                points={trackBackPointsStr}
+                fill="none"
+                stroke={isDark ? 'rgba(2, 6, 23, 0.9)' : 'rgba(15, 23, 42, 0.7)'}
+                strokeWidth={7.5 * invStrokeScale}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <polyline
+                points={trackBackPointsStr}
+                fill="none"
+                stroke="#F97316"
+                strokeWidth={4.2 * invStrokeScale}
+                strokeDasharray={`${9 * invStrokeScale} ${5 * invStrokeScale}`}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </g>
           )}
 
           {/* Off-Track Return-to-Trail Guide Vector */}
@@ -625,11 +737,13 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
                 onClick={() => {
                   const nextOpen = sheetPostId === post.id ? null : post.id;
                   setSheetPostId(nextOpen);
+                  setSheetJunctionId(null);
+                  setSheetWaypointId(null);
                   setSheetExpanded(Boolean(nextOpen && post.isCampRecommended));
                   onSelectPost(nextOpen ? post : null);
                 }}
                 className="cursor-pointer"
-                transform={`translate(${x}, ${y}) scale(${invMarkerScale})`}
+                transform={`translate(${x}, ${y}) rotate(${-mapRotationDeg}) scale(${invMarkerScale})`}
               >
                 {isSelected && (
                   <circle cx={0} cy={0} r="15" fill="#10B981" fillOpacity="0.26" />
@@ -683,7 +797,162 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
             );
           })}
 
-          {/* Collision-Free Readable Pos & Camp Area Labels on Offline Topo Map */}
+          {/* Labels are rendered in unrotated screen-space SVG layer below for zero Heading-Up overlap */}
+
+          {/* Verified Trail Junction Hazard Markers on Offline Topo Map */}
+          {junctionWarnings.map((junc) => {
+            const { x, y } = projection.toXY(junc.coordinates);
+            const isSelected = sheetJunctionId === junc.id;
+            return (
+              <g
+                key={junc.id}
+                data-post-node="true"
+                data-testid={`offline-junction-marker-${junc.id}`}
+                onClick={() => {
+                  const next = sheetJunctionId === junc.id ? null : junc.id;
+                  setSheetJunctionId(next);
+                  setSheetPostId(null);
+                  setSheetWaypointId(null);
+                  onSelectJunction?.(next ? junc : null);
+                }}
+                className="cursor-pointer"
+                transform={`translate(${x + 15}, ${y - 15}) rotate(${-mapRotationDeg}) scale(${invMarkerScale})`}
+              >
+                <rect
+                  x={-9}
+                  y={-9}
+                  width={18}
+                  height={18}
+                  rx={3}
+                  transform="rotate(45)"
+                  fill="#FBBF24"
+                  stroke={isSelected ? '#FFFFFF' : '#0F172A'}
+                  strokeWidth={isSelected ? 2.4 : 1.6}
+                />
+                <text
+                  x={0}
+                  y={3.5}
+                  textAnchor="middle"
+                  fill="#0F172A"
+                  className="text-[10px] font-mono font-extrabold pointer-events-none"
+                >
+                  !
+                </text>
+              </g>
+            );
+          })}
+
+          {/* Personal Offline Waypoint Pins on Offline Topo Map */}
+          {personalWaypoints.map((wp) => {
+            const { x, y } = projection.toXY(wp.coordinates);
+            const isSelected = sheetWaypointId === wp.id;
+            const isTargeted = activeTargetWaypointId === wp.id;
+            const meta = WAYPOINT_CATEGORY_META[wp.category];
+            const shortLabel = wp.label.length > 16 ? `${wp.label.slice(0, 15)}…` : wp.label;
+            return (
+              <g
+                key={wp.id}
+                data-post-node="true"
+                data-testid={`offline-pin-marker-${wp.id}`}
+                onClick={() => {
+                  const next = sheetWaypointId === wp.id ? null : wp.id;
+                  setSheetWaypointId(next);
+                  setSheetPostId(null);
+                  setSheetJunctionId(null);
+                }}
+                className="cursor-pointer"
+                transform={`translate(${x}, ${y - 16}) rotate(${-mapRotationDeg}) scale(${invMarkerScale})`}
+              >
+                <rect
+                  x={-44}
+                  y={-11}
+                  width={88}
+                  height={20}
+                  rx={10}
+                  fill={meta.hex}
+                  stroke={isTargeted || isSelected ? '#FDE047' : '#FFFFFF'}
+                  strokeWidth={isTargeted || isSelected ? 2.4 : 1.6}
+                />
+                <text
+                  x={0}
+                  y={2.5}
+                  textAnchor="middle"
+                  fill="#0B0F14"
+                  className="text-[9px] font-bold pointer-events-none"
+                >
+                  {shortLabel}
+                </text>
+              </g>
+            );
+          })}
+
+          {/* GPX Start / End Markers */}
+          {hasCustomGpx && customGpxRoute && customGpxRoute.coordinates.length >= 2 && (
+            <>
+              {[
+                { label: 'Start GPX', coord: customGpxRoute.coordinates[0], fill: '#06B6D4' },
+                {
+                  label: 'Akhir GPX',
+                  coord: customGpxRoute.coordinates[customGpxRoute.coordinates.length - 1],
+                  fill: '#D946EF',
+                },
+              ].map((m) => {
+                const pt = projection.toXY(m.coord);
+                return (
+                  <g
+                    key={m.label}
+                    transform={`translate(${pt.x}, ${pt.y}) scale(${invMarkerScale})`}
+                  >
+                    <circle cx={0} cy={0} r={6.5} fill={m.fill} stroke="#FFFFFF" strokeWidth={2} />
+                    <text
+                      x={10}
+                      y={4}
+                      className="text-[10px] font-bold"
+                      fill={isDark ? '#67E8F9' : '#0E7490'}
+                    >
+                      {m.label}
+                    </text>
+                  </g>
+                );
+              })}
+            </>
+          )}
+
+          {/* Live Hiker GPS Beacon */}
+          {hikerXY && (
+            <g
+              data-testid="offline-hiker-beacon"
+              transform={`translate(${hikerXY.x}, ${hikerXY.y}) scale(${invMarkerScale})`}
+            >
+              <circle
+                cx={0}
+                cy={0}
+                r="20"
+                fill={trailPosition.isOffTrack ? '#F43F5E' : '#0EA5E9'}
+                fillOpacity="0.22"
+              />
+              <g transform={`rotate(${beaconRotationDeg})`}>
+                <polygon
+                  points="0,-16 -6,-6 6,-6"
+                  fill={trailPosition.isOffTrack ? '#F43F5E' : '#38BDF8'}
+                  stroke="#FFFFFF"
+                  strokeWidth="1.2"
+                />
+              </g>
+              <circle
+                cx={0}
+                cy={0}
+                r="7"
+                fill={trailPosition.isOffTrack ? '#F43F5E' : '#0EA5E9'}
+                stroke="#FFFFFF"
+                strokeWidth="2.5"
+              />
+            </g>
+          )}
+        </g>
+
+        {/* Screen-Space Collision-Free Pos & Camp Area Labels (always upright & overlap-free in Heading-Up) */}
+        <g>
           {placedSvgLabels.map((lbl) => {
             const isSelected = lbl.id === sheetPostId;
             const bgFill = lbl.isCampArea
@@ -759,11 +1028,13 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
                 onClick={() => {
                   const nextOpen = sheetPostId === lbl.id ? null : lbl.id;
                   setSheetPostId(nextOpen);
+                  setSheetJunctionId(null);
+                  setSheetWaypointId(null);
                   setSheetExpanded(Boolean(nextOpen && lbl.isCampArea));
                   onSelectPost(nextOpen ? lbl.post : null);
                 }}
                 className="cursor-pointer"
-                transform={`translate(${centerX}, ${centerY}) scale(${invMarkerScale})`}
+                transform={`translate(${centerX}, ${centerY})`}
               >
                 <rect
                   x={-boxW / 2}
@@ -787,70 +1058,6 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
               </g>
             );
           })}
-
-          {/* GPX Start / End Markers */}
-          {hasCustomGpx && customGpxRoute && customGpxRoute.coordinates.length >= 2 && (
-            <>
-              {[
-                { label: 'Start GPX', coord: customGpxRoute.coordinates[0], fill: '#06B6D4' },
-                {
-                  label: 'Akhir GPX',
-                  coord: customGpxRoute.coordinates[customGpxRoute.coordinates.length - 1],
-                  fill: '#D946EF',
-                },
-              ].map((m) => {
-                const pt = projection.toXY(m.coord);
-                return (
-                  <g
-                    key={m.label}
-                    transform={`translate(${pt.x}, ${pt.y}) scale(${invMarkerScale})`}
-                  >
-                    <circle cx={0} cy={0} r={6.5} fill={m.fill} stroke="#FFFFFF" strokeWidth={2} />
-                    <text
-                      x={10}
-                      y={4}
-                      className="text-[10px] font-bold"
-                      fill={isDark ? '#67E8F9' : '#0E7490'}
-                    >
-                      {m.label}
-                    </text>
-                  </g>
-                );
-              })}
-            </>
-          )}
-
-          {/* Live Hiker GPS Beacon */}
-          {hikerXY && (
-            <g
-              data-testid="offline-hiker-beacon"
-              transform={`translate(${hikerXY.x}, ${hikerXY.y}) scale(${invMarkerScale})`}
-            >
-              <circle
-                cx={0}
-                cy={0}
-                r="20"
-                fill={trailPosition.isOffTrack ? '#F43F5E' : '#0EA5E9'}
-                fillOpacity="0.22"
-              />
-              <g transform={`rotate(${beaconRotationDeg})`}>
-                <polygon
-                  points="0,-16 -6,-6 6,-6"
-                  fill={trailPosition.isOffTrack ? '#F43F5E' : '#38BDF8'}
-                  stroke="#FFFFFF"
-                  strokeWidth="1.2"
-                />
-              </g>
-              <circle
-                cx={0}
-                cy={0}
-                r="7"
-                fill={trailPosition.isOffTrack ? '#F43F5E' : '#0EA5E9'}
-                stroke="#FFFFFF"
-                strokeWidth="2.5"
-              />
-            </g>
-          )}
         </g>
       </svg>
 
@@ -904,15 +1111,56 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
           compact ? 'gap-1 sm:gap-1.5' : 'gap-1.5'
         }`}
       >
-        <div
+        <button
+          type="button"
+          data-testid="offline-orientation-btn"
+          aria-pressed={mapOrientation === 'heading-up'}
+          onClick={() => onToggleMapOrientation?.()}
+          aria-label={
+            mapOrientation === 'heading-up'
+              ? 'Orientasi Ikuti Arah Hadap aktif — ketuk untuk Utara di Atas'
+              : 'Orientasi Utara di Atas — ketuk untuk Ikuti Arah Hadap'
+          }
+          title={
+            mapOrientation === 'heading-up'
+              ? 'Ikuti Arah Hadap (ketuk untuk Utara di Atas)'
+              : 'Utara di Atas (ketuk untuk Ikuti Arah Hadap)'
+          }
           className={`${
             compact ? 'w-9 h-9 sm:w-10 sm:h-10' : 'w-10 h-10'
-          } rounded-lg bg-white/92 dark:bg-[#0B0F14]/92 border border-slate-200 dark:border-slate-800 flex flex-col items-center justify-center text-slate-700 dark:text-slate-200`}
-          title="Arah Utara"
+          } rounded-lg border flex flex-col items-center justify-center touch-manipulation cursor-pointer ${
+            mapOrientation === 'heading-up'
+              ? 'bg-emerald-600 text-white border-emerald-400 shadow-sm'
+              : 'bg-white/92 dark:bg-[#0B0F14]/92 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+          }`}
         >
-          <Compass className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-500" />
-          <span className="text-[9px] font-mono font-semibold leading-none mt-0.5">U</span>
-        </div>
+          <Compass
+            className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${
+              mapOrientation === 'heading-up' ? 'text-white' : 'text-emerald-500'
+            }`}
+            style={{
+              transform: `rotate(${mapRotationDeg}deg)`,
+              transition: batterySaver ? 'none' : 'transform 160ms ease-out',
+            }}
+          />
+          <span className="text-[8.5px] font-mono font-bold leading-none mt-0.5">
+            {mapOrientation === 'heading-up' ? 'HDG' : 'U'}
+          </span>
+        </button>
+        {onOpenAddWaypoint && (
+          <button
+            type="button"
+            data-testid="offline-quick-pin-btn"
+            onClick={onOpenAddWaypoint}
+            aria-label="Tandai titik pin pribadi di peta offline"
+            title="Tandai Titik Pribadi (Offline)"
+            className={`${
+              compact ? 'w-9 h-9 sm:w-10 sm:h-10' : 'w-10 h-10'
+            } rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 border border-amber-500/60 flex items-center justify-center touch-manipulation cursor-pointer`}
+          >
+            <MapPinPlus className="w-4 h-4" />
+          </button>
+        )}
         <button
           type="button"
           onClick={handleCenterOnGps}
@@ -984,8 +1232,115 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
         </button>
       </div>
 
-      {/* Slim 1-Row Bottom Toast / Expandable Bottom Sheet when a Pos or Camp Area is Selected */}
-      {activeSheetPost ? (
+      {/* Slim Bottom Sheet: Junction Warning, Personal Pin, or Selected Pos */}
+      {activeSheetJunction ? (
+        <div
+          data-testid="offline-junction-bottom-sheet"
+          className="absolute bottom-2 left-2 right-2 z-20 rounded-xl bg-slate-950/96 text-white border border-amber-400/60 backdrop-blur-md shadow-xl overflow-hidden"
+        >
+          <div className="flex items-start justify-between gap-2 px-3 py-2.5">
+            <div className="flex items-start gap-2 min-w-0">
+              <span className="w-6 h-6 rounded-md bg-amber-400 text-slate-950 flex items-center justify-center shrink-0 mt-0.5">
+                <GitFork className="w-3.5 h-3.5" />
+              </span>
+              <div className="min-w-0 space-y-1">
+                <p className="text-xs font-bold text-amber-300 truncate">
+                  Persimpangan Rawan · {activeSheetJunction.name}
+                </p>
+                <p className="text-[11px] text-white leading-relaxed">
+                  <strong>Arah {climbDirection === 'turun' ? 'Turun' : 'Naik'}:</strong>{' '}
+                  {climbDirection === 'turun'
+                    ? activeSheetJunction.correctDirectionDescent
+                    : activeSheetJunction.correctDirectionAscent}
+                </p>
+                <p className="text-[10.5px] text-amber-200/90 leading-relaxed">
+                  <strong>Waspada:</strong> {activeSheetJunction.wrongTurnHazard}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setSheetJunctionId(null);
+                onSelectJunction?.(null);
+              }}
+              aria-label="Tutup detail persimpangan offline"
+              className="p-1 rounded-md hover:bg-white/10 text-slate-300 shrink-0 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      ) : activeSheetWaypoint ? (() => {
+        const origin = hikerCoords ?? alignedPosts[0]?.coordinates ?? mountain.center;
+        const distM = Math.round(haversineDistanceKm(origin, activeSheetWaypoint.coordinates) * 1000);
+        const bearing = calculateBearingDegrees(origin, activeSheetWaypoint.coordinates);
+        const meta = WAYPOINT_CATEGORY_META[activeSheetWaypoint.category];
+        const isTargeted = activeTargetWaypointId === activeSheetWaypoint.id;
+        return (
+          <div
+            data-testid="offline-waypoint-bottom-sheet"
+            className="absolute bottom-2 left-2 right-2 z-20 rounded-xl bg-slate-950/96 text-white border border-white/20 backdrop-blur-md shadow-xl overflow-hidden"
+          >
+            <div className="px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <span
+                  className="w-6 h-6 rounded-lg text-slate-950 flex items-center justify-center shrink-0"
+                  style={{ backgroundColor: meta.hex }}
+                >
+                  {renderWaypointCategoryIcon(activeSheetWaypoint.category, 'w-3.5 h-3.5')}
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-white truncate">
+                    {activeSheetWaypoint.label}
+                  </p>
+                  <p className="text-[10.5px] font-mono text-slate-300 tabular-nums truncate">
+                    {meta.label} · {activeSheetWaypoint.elevationM}m · {formatDistanceCompact(distM)} ({bearing}°)
+                    {activeSheetWaypoint.note ? ` · ${activeSheetWaypoint.note}` : ''}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {onTargetWaypoint && (
+                  <button
+                    type="button"
+                    onClick={() => onTargetWaypoint(activeSheetWaypoint)}
+                    className={`min-h-[32px] px-2.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
+                      isTargeted
+                        ? 'bg-amber-400 text-slate-950'
+                        : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
+                    }`}
+                  >
+                    <Compass className="w-3.5 h-3.5" />
+                    {isTargeted ? 'Target Aktif' : 'Arahkan Kompas'}
+                  </button>
+                )}
+                {onDeleteWaypoint && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onDeleteWaypoint(activeSheetWaypoint.id);
+                      setSheetWaypointId(null);
+                    }}
+                    aria-label={`Hapus pin ${activeSheetWaypoint.label}`}
+                    className="min-h-[32px] min-w-[32px] rounded-lg bg-red-500/20 hover:bg-red-500/35 text-red-300 flex items-center justify-center cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSheetWaypointId(null)}
+                  aria-label="Tutup detail pin offline"
+                  className="p-1 rounded-md hover:bg-white/10 text-slate-300 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })() : activeSheetPost ? (
         <div
           data-testid="offline-pos-bottom-sheet"
           className="absolute bottom-2 left-2 right-2 z-20 rounded-xl bg-slate-950/95 text-white border border-white/15 backdrop-blur-md shadow-xl overflow-hidden"
@@ -1092,12 +1447,17 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
             <span className="inline-flex items-center gap-1">
               <span className="w-2 h-2 rounded-full bg-amber-400 inline-block" /> Puncak
             </span>
-            <span className="inline-flex items-center gap-1">
-              <Droplets className="w-3 h-3 text-sky-500" /> Air
+            <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-300 font-medium">
+              <GitFork className="w-3 h-3" /> Simpang Rawan
             </span>
             <span className="inline-flex items-center gap-1">
               <span className="w-2 h-2 rounded-full bg-cyan-400 inline-block" /> {hasCustomGpx ? 'Jalur GPX' : 'Jejak GPS'}
             </span>
+            {hasTrackBack && (
+              <span className="inline-flex items-center gap-1 text-orange-500 font-semibold">
+                <span className="w-2.5 h-0.5 bg-orange-500 inline-block" /> TrackBack
+              </span>
+            )}
           </div>
         </div>
       )}

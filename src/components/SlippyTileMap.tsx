@@ -2,24 +2,42 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ChevronDown,
   ChevronUp,
+  Compass,
   Droplets,
+  GitFork,
   LocateFixed,
+  MapPinPlus,
   Maximize2,
   Minus,
   Plus,
   Tag,
   Tent,
+  Trash2,
   X,
 } from 'lucide-react';
 import {
+  ClimbDirection,
   Coordinates,
   HikingPost,
+  MapOrientationMode,
   MountainInfo,
+  PersonalWaypoint,
   ResolvedTrailRoute,
   TrackPoint,
+  TrailJunctionWarning,
 } from '../types/hiking';
-import { TrailPositionStatus } from '../utils/hikingMath';
+import {
+  calculateBearingDegrees,
+  haversineDistanceKm,
+  TrailPositionStatus,
+} from '../utils/hikingMath';
 import { computeCollisionFreeLabels, getPostMapRole } from '../utils/mapLabels';
+import {
+  formatDistanceCompact,
+  rotateScreenDelta,
+  WAYPOINT_CATEGORY_META,
+} from '../utils/antiLostNav';
+import { renderWaypointCategoryIcon } from './WaypointManagerSheet';
 
 export interface SlippyTileMapProps {
   mode: 'terrain' | 'satellite';
@@ -39,6 +57,19 @@ export interface SlippyTileMapProps {
   trailLoading?: boolean;
   batterySaver?: boolean;
   compact?: boolean;
+  mapOrientation?: MapOrientationMode;
+  onToggleMapOrientation?: () => void;
+  compassHeadingDeg?: number;
+  trackBackPath?: Coordinates[] | null;
+  junctionWarnings?: TrailJunctionWarning[];
+  selectedJunctionId?: string | null;
+  onSelectJunction?: (junction: TrailJunctionWarning | null) => void;
+  personalWaypoints?: PersonalWaypoint[];
+  activeTargetWaypointId?: string | null;
+  onTargetWaypoint?: (wp: PersonalWaypoint) => void;
+  onDeleteWaypoint?: (id: string) => void;
+  onOpenAddWaypoint?: () => void;
+  climbDirection?: ClimbDirection;
 }
 
 const TILE_SIZE = 256;
@@ -154,6 +185,19 @@ export const SlippyTileMap: React.FC<SlippyTileMapProps> = ({
   trailLoading = false,
   batterySaver = false,
   compact = false,
+  mapOrientation = 'north-up',
+  onToggleMapOrientation,
+  compassHeadingDeg = 0,
+  trackBackPath = null,
+  junctionWarnings = [],
+  selectedJunctionId = null,
+  onSelectJunction,
+  personalWaypoints = [],
+  activeTargetWaypointId = null,
+  onTargetWaypoint,
+  onDeleteWaypoint,
+  onOpenAddWaypoint,
+  climbDirection = 'naik',
 }) => {
   const maxZoom = mode === 'satellite' ? 19 : 18;
   const maxNativeTileZoom = mode === 'satellite' ? 18 : 17;
@@ -166,8 +210,13 @@ export const SlippyTileMap: React.FC<SlippyTileMapProps> = ({
   const [dragging, setDragging] = useState(false);
   const [fallbackTiles, setFallbackTiles] = useState<Record<string, boolean>>({});
   const [sheetPostId, setSheetPostId] = useState<string | null>(null);
+  const [sheetJunctionId, setSheetJunctionId] = useState<string | null>(selectedJunctionId);
+  const [sheetWaypointId, setSheetWaypointId] = useState<string | null>(null);
   const [sheetExpanded, setSheetExpanded] = useState(false);
   const [showLabels, setShowLabels] = useState(true);
+
+  const mapRotationDeg = mapOrientation === 'heading-up' ? -(compassHeadingDeg ?? 0) : 0;
+  const hasTrackBack = Boolean(trackBackPath && trackBackPath.length >= 2);
 
   const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const dragStartRef = useRef<{
@@ -214,6 +263,8 @@ export const SlippyTileMap: React.FC<SlippyTileMapProps> = ({
 
   useEffect(() => {
     setSheetPostId(null);
+    setSheetJunctionId(null);
+    setSheetWaypointId(null);
     setSheetExpanded(false);
   }, [mountain.id, mountain.activeBasecamp?.id, customGpxRoute?.routeKey]);
 
@@ -221,11 +272,22 @@ export const SlippyTileMap: React.FC<SlippyTileMapProps> = ({
   useEffect(() => {
     if (selectedPost && alignedPosts.some((p) => p.id === selectedPost.id)) {
       setSheetPostId(selectedPost.id);
+      setSheetJunctionId(null);
+      setSheetWaypointId(null);
       if (selectedPost.isCampRecommended) {
         setSheetExpanded(true);
       }
     }
   }, [selectedPost?.id, selectedPost?.isCampRecommended, alignedPosts]);
+
+  // Sync bottom sheet when external selectedJunctionId changes
+  useEffect(() => {
+    if (selectedJunctionId && junctionWarnings.some((j) => j.id === selectedJunctionId)) {
+      setSheetJunctionId(selectedJunctionId);
+      setSheetPostId(null);
+      setSheetWaypointId(null);
+    }
+  }, [selectedJunctionId, junctionWarnings]);
 
   const fitTrail = useCallback(() => {
     const pts = hasCustomGpx && customGpxRoute
@@ -339,11 +401,13 @@ export const SlippyTileMap: React.FC<SlippyTileMapProps> = ({
     }
 
     if (!dragging || !dragStartRef.current) return;
-    const dx = e.clientX - dragStartRef.current.pointerX;
-    const dy = e.clientY - dragStartRef.current.pointerY;
+    const rawDx = e.clientX - dragStartRef.current.pointerX;
+    const rawDy = e.clientY - dragStartRef.current.pointerY;
+    const worldDelta =
+      mapRotationDeg !== 0 ? rotateScreenDelta(rawDx, rawDy, mapRotationDeg) : { dx: rawDx, dy: rawDy };
     const nextCenter = worldToLatLng(
-      dragStartRef.current.worldX - dx,
-      dragStartRef.current.worldY - dy,
+      dragStartRef.current.worldX - worldDelta.dx,
+      dragStartRef.current.worldY - worldDelta.dy,
       dragStartRef.current.zoom
     );
     setCenter(nextCenter);
@@ -383,18 +447,39 @@ export const SlippyTileMap: React.FC<SlippyTileMapProps> = ({
     [zoom, size.width, size.height, centerWorld.x, centerWorld.y]
   );
 
+  // Projects coordinates into viewport visual space after Heading-Up rotation so markers & text labels stay upright
+  const toVisualScreen = useCallback(
+    (coord: Coordinates) => {
+      const pt = toScreen(coord);
+      if (mapRotationDeg === 0) return pt;
+      const cx = size.width / 2;
+      const cy = size.height / 2;
+      const rad = (mapRotationDeg * Math.PI) / 180;
+      const dx = pt.x - cx;
+      const dy = pt.y - cy;
+      return {
+        x: cx + dx * Math.cos(rad) - dy * Math.sin(rad),
+        y: cy + dx * Math.sin(rad) + dy * Math.cos(rad),
+      };
+    },
+    [toScreen, mapRotationDeg, size.width, size.height]
+  );
+
   const visibleTiles = useMemo(() => {
     const scaledTilePx = TILE_SIZE * tileScale;
     const halfW = size.width / 2;
     const halfH = size.height / 2;
+    // Diagonal overscan prevents blank corner gaps when rotated in Heading-Up mode
+    const spanX = mapOrientation === 'heading-up' ? Math.hypot(halfW, halfH) : halfW;
+    const spanY = mapOrientation === 'heading-up' ? Math.hypot(halfW, halfH) : halfH;
     const maxTileIdx = Math.pow(2, tileZoom);
 
-    const minTx = Math.floor((centerWorld.x - halfW) / scaledTilePx) - 1;
-    const maxTx = Math.floor((centerWorld.x + halfW) / scaledTilePx) + 1;
-    const minTy = Math.max(0, Math.floor((centerWorld.y - halfH) / scaledTilePx) - 1);
+    const minTx = Math.floor((centerWorld.x - spanX) / scaledTilePx) - 1;
+    const maxTx = Math.floor((centerWorld.x + spanX) / scaledTilePx) + 1;
+    const minTy = Math.max(0, Math.floor((centerWorld.y - spanY) / scaledTilePx) - 1);
     const maxTy = Math.min(
       maxTileIdx - 1,
-      Math.floor((centerWorld.y + halfH) / scaledTilePx) + 1
+      Math.floor((centerWorld.y + spanY) / scaledTilePx) + 1
     );
 
     const tiles: Array<{
@@ -424,7 +509,7 @@ export const SlippyTileMap: React.FC<SlippyTileMapProps> = ({
       }
     }
     return tiles;
-  }, [tileZoom, tileScale, size.width, size.height, centerWorld.x, centerWorld.y, mode]);
+  }, [tileZoom, tileScale, size.width, size.height, centerWorld.x, centerWorld.y, mode, mapOrientation]);
 
   const trailPolylineStr = useMemo(
     () =>
@@ -458,10 +543,20 @@ export const SlippyTileMap: React.FC<SlippyTileMapProps> = ({
     [recordedPoints, toScreen]
   );
 
-  // Zoom-aware clustering & slim badge computation for Pos markers
+  const trackBackPolylineStr = useMemo(() => {
+    if (!hasTrackBack || !trackBackPath) return '';
+    return trackBackPath
+      .map((pt) => {
+        const s = toScreen(pt);
+        return `${s.x.toFixed(1)},${s.y.toFixed(1)}`;
+      })
+      .join(' ');
+  }, [hasTrackBack, trackBackPath, toScreen]);
+
+  // Zoom-aware clustering & slim badge computation for Pos markers (in upright visual coordinates)
   const clusteredMarkers = useMemo<ClusteredMarkerItem[]>(() => {
     const visible = alignedPosts
-      .map((post, idx) => ({ post, idx, pt: toScreen(post.coordinates) }))
+      .map((post, idx) => ({ post, idx, pt: toVisualScreen(post.coordinates) }))
       .filter(
         ({ pt }) =>
           pt.x >= -60 && pt.x <= size.width + 60 && pt.y >= -40 && pt.y <= size.height + 40
@@ -551,7 +646,7 @@ export const SlippyTileMap: React.FC<SlippyTileMapProps> = ({
     }
 
     return [...groups, ...pinned];
-  }, [alignedPosts, toScreen, size.width, size.height, zoom, sheetPostId]);
+  }, [alignedPosts, toVisualScreen, size.width, size.height, zoom, sheetPostId]);
 
   const gpxMarkers = useMemo(() => {
     if (!hasCustomGpx || !customGpxRoute) return [];
@@ -576,6 +671,13 @@ export const SlippyTileMap: React.FC<SlippyTileMapProps> = ({
   const activeSheetPost = sheetPostId
     ? alignedPosts.find((p) => p.id === sheetPostId) ?? null
     : null;
+  const activeSheetJunction = sheetJunctionId
+    ? junctionWarnings.find((j) => j.id === sheetJunctionId) ?? null
+    : null;
+  const activeSheetWaypoint = sheetWaypointId
+    ? personalWaypoints.find((w) => w.id === sheetWaypointId) ?? null
+    : null;
+  const hasAnyBottomSheet = Boolean(activeSheetPost || activeSheetJunction || activeSheetWaypoint);
 
   // Collision-free readable labels for Basecamp, Camp Areas, Summit, and Pos markers
   const placedLabels = useMemo(() => {
@@ -595,7 +697,7 @@ export const SlippyTileMap: React.FC<SlippyTileMapProps> = ({
 
     return computeCollisionFreeLabels(labelInputs, size.width, size.height, {
       marginTop: 52,
-      marginBottom: activeSheetPost ? (sheetExpanded ? 130 : 62) : 42,
+      marginBottom: hasAnyBottomSheet ? (sheetExpanded ? 130 : 72) : 42,
       marginX: 8,
       marginRight: 58,
       compact: size.width < 460 || compact,
@@ -606,7 +708,7 @@ export const SlippyTileMap: React.FC<SlippyTileMapProps> = ({
     sheetPostId,
     size.width,
     size.height,
-    activeSheetPost,
+    hasAnyBottomSheet,
     sheetExpanded,
     compact,
   ]);
@@ -616,6 +718,8 @@ export const SlippyTileMap: React.FC<SlippyTileMapProps> = ({
       ref={containerRef}
       data-testid="slippy-live-map"
       data-map-type={mode === 'satellite' ? 'esri-satellite' : 'osm-terrain'}
+      data-orientation={mapOrientation}
+      data-trackback={hasTrackBack ? 'true' : 'false'}
       data-trail-source={
         hasCustomGpx ? 'custom-gpx' : isRealTrail ? trailRoute?.source : 'direct-guide'
       }
@@ -635,117 +739,185 @@ export const SlippyTileMap: React.FC<SlippyTileMapProps> = ({
       role="region"
       aria-label={`Peta ${mode === 'satellite' ? 'Satelit Esri' : 'Medan OpenTopoMap'} ${mountain.name}`}
     >
-      {/* Raster Map Tile Layer (OpenTopoMap/OSM or Esri World Imagery) */}
-      <div className="absolute inset-0 overflow-hidden pointer-events-none">
-        {visibleTiles.map((tile) => {
-          const tileFallbackKey = `${tileZoom}-${tile.wrapX}-${tile.ty}`;
-          const useFallback = Boolean(fallbackTiles[tileFallbackKey]);
-          const src = getTileUrl(mode, tileZoom, tile.wrapX, tile.ty, useFallback);
-          return (
-            <img
-              key={tile.key}
-              src={src}
-              alt=""
-              draggable={false}
-              decoding="async"
-              onError={() => {
-                if (mode === 'terrain' && !useFallback) {
-                  setFallbackTiles((prev) => ({ ...prev, [tileFallbackKey]: true }));
-                }
-              }}
-              style={{
-                position: 'absolute',
-                left: `${tile.left}px`,
-                top: `${tile.top}px`,
-                width: `${tile.sizePx}px`,
-                height: `${tile.sizePx}px`,
-                maxWidth: 'none',
-              }}
+      {/* Rotatable Map Canvas (Raster Tiles + Vector Trails + Live Hiker Beacon) */}
+      <div
+        className="absolute inset-0 pointer-events-none"
+        style={{
+          transform: mapRotationDeg !== 0 ? `rotate(${mapRotationDeg}deg)` : undefined,
+          transformOrigin: '50% 50%',
+          transition: batterySaver || dragging ? 'none' : 'transform 160ms ease-out',
+        }}
+      >
+        {/* Raster Map Tile Layer (OpenTopoMap/OSM or Esri World Imagery) */}
+        <div className="absolute inset-0 pointer-events-none">
+          {visibleTiles.map((tile) => {
+            const tileFallbackKey = `${tileZoom}-${tile.wrapX}-${tile.ty}`;
+            const useFallback = Boolean(fallbackTiles[tileFallbackKey]);
+            const src = getTileUrl(mode, tileZoom, tile.wrapX, tile.ty, useFallback);
+            return (
+              <img
+                key={tile.key}
+                src={src}
+                alt=""
+                draggable={false}
+                decoding="async"
+                onError={() => {
+                  if (mode === 'terrain' && !useFallback) {
+                    setFallbackTiles((prev) => ({ ...prev, [tileFallbackKey]: true }));
+                  }
+                }}
+                style={{
+                  position: 'absolute',
+                  left: `${tile.left}px`,
+                  top: `${tile.top}px`,
+                  width: `${tile.sizePx}px`,
+                  height: `${tile.sizePx}px`,
+                  maxWidth: 'none',
+                }}
+              />
+            );
+          })}
+        </div>
+
+        {/* Crisp SVG Vector Trail, Custom GPX, TrackBack & Live GPS Overlay */}
+        <svg
+          width={size.width}
+          height={size.height}
+          className="absolute inset-0 overflow-visible pointer-events-none"
+        >
+          {/* Official Trail Polyline (muted slightly if viewing custom GPX overlay) */}
+          {trailPolylineStr && (
+            <g opacity={hasCustomGpx ? 0.35 : 1}>
+              {isRealTrail ? (
+                <>
+                  <polyline
+                    points={trailPolylineStr}
+                    fill="none"
+                    stroke={
+                      mode === 'satellite' ? 'rgba(15, 23, 42, 0.85)' : 'rgba(255, 255, 255, 0.92)'
+                    }
+                    strokeWidth={7.5}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                  <polyline
+                    data-testid="slippy-official-trail"
+                    points={trailPolylineStr}
+                    fill="none"
+                    stroke={mode === 'satellite' ? '#FACC15' : '#059669'}
+                    strokeWidth={4}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </>
+              ) : (
+                <polyline
+                  data-testid="slippy-official-trail"
+                  points={trailPolylineStr}
+                  fill="none"
+                  stroke={mode === 'satellite' ? '#FDE047' : '#059669'}
+                  strokeWidth={3.5}
+                  strokeDasharray="8 6"
+                  strokeLinecap="round"
+                />
+              )}
+            </g>
+          )}
+
+          {/* Uploaded Custom GPX Track (High-Contrast Primary Overlay) */}
+          {hasCustomGpx && customGpxPolylineStr && (
+            <g data-testid="slippy-custom-gpx-trail">
+              <polyline
+                points={customGpxPolylineStr}
+                fill="none"
+                stroke="rgba(15, 23, 42, 0.88)"
+                strokeWidth={8}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <polyline
+                points={customGpxPolylineStr}
+                fill="none"
+                stroke="#22D3EE"
+                strokeWidth={4.2}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </g>
+          )}
+
+          {/* Recorded GPS Breadcrumb Track */}
+          {!hasCustomGpx && recordedPoints.length > 1 && recordedPolylineStr && (
+            <polyline
+              points={recordedPolylineStr}
+              fill="none"
+              stroke="#38BDF8"
+              strokeWidth={4.5}
+              strokeLinecap="round"
+              strokeLinejoin="round"
             />
-          );
-        })}
+          )}
+
+          {/* TrackBack Reversed Guidance Polyline (High-Contrast Orange-Magenta) */}
+          {hasTrackBack && trackBackPolylineStr && (
+            <g data-testid="slippy-trackback-trail">
+              <polyline
+                points={trackBackPolylineStr}
+                fill="none"
+                stroke="rgba(15, 23, 42, 0.9)"
+                strokeWidth={8.5}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <polyline
+                points={trackBackPolylineStr}
+                fill="none"
+                stroke="#F97316"
+                strokeWidth={4.5}
+                strokeDasharray="10 6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </g>
+          )}
+
+          {/* Live Hiker GPS Beacon */}
+          {hikerScreen && (
+            <g transform={`translate(${hikerScreen.x}, ${hikerScreen.y})`}>
+              <circle
+                cx={0}
+                cy={0}
+                r={18}
+                fill={trailPosition.isOffTrack ? '#F43F5E' : '#0EA5E9'}
+                fillOpacity={0.28}
+              />
+              <g transform={`rotate(${beaconRotationDeg})`}>
+                <polygon
+                  points="0,-16 -6,-6 6,-6"
+                  fill={trailPosition.isOffTrack ? '#F43F5E' : '#38BDF8'}
+                  stroke="#FFFFFF"
+                  strokeWidth={1.3}
+                />
+              </g>
+              <circle
+                cx={0}
+                cy={0}
+                r={6.5}
+                fill={trailPosition.isOffTrack ? '#F43F5E' : '#0EA5E9'}
+                stroke="#FFFFFF"
+                strokeWidth={2.5}
+              />
+            </g>
+          )}
+        </svg>
       </div>
 
-      {/* Crisp SVG Vector Trail, Custom GPX & Live GPS Overlay */}
+      {/* Upright Viewport SVG for Label Leader Lines */}
       <svg
         width={size.width}
         height={size.height}
         className="absolute inset-0 pointer-events-none"
       >
-        {/* Official Trail Polyline (muted slightly if viewing custom GPX overlay) */}
-        {trailPolylineStr && (
-          <g opacity={hasCustomGpx ? 0.35 : 1}>
-            {isRealTrail ? (
-              <>
-                <polyline
-                  points={trailPolylineStr}
-                  fill="none"
-                  stroke={
-                    mode === 'satellite' ? 'rgba(15, 23, 42, 0.85)' : 'rgba(255, 255, 255, 0.92)'
-                  }
-                  strokeWidth={7.5}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-                <polyline
-                  data-testid="slippy-official-trail"
-                  points={trailPolylineStr}
-                  fill="none"
-                  stroke={mode === 'satellite' ? '#FACC15' : '#059669'}
-                  strokeWidth={4}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </>
-            ) : (
-              <polyline
-                data-testid="slippy-official-trail"
-                points={trailPolylineStr}
-                fill="none"
-                stroke={mode === 'satellite' ? '#FDE047' : '#059669'}
-                strokeWidth={3.5}
-                strokeDasharray="8 6"
-                strokeLinecap="round"
-              />
-            )}
-          </g>
-        )}
-
-        {/* Uploaded Custom GPX Track (High-Contrast Primary Overlay) */}
-        {hasCustomGpx && customGpxPolylineStr && (
-          <g data-testid="slippy-custom-gpx-trail">
-            <polyline
-              points={customGpxPolylineStr}
-              fill="none"
-              stroke="rgba(15, 23, 42, 0.88)"
-              strokeWidth={8}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-            <polyline
-              points={customGpxPolylineStr}
-              fill="none"
-              stroke="#22D3EE"
-              strokeWidth={4.2}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </g>
-        )}
-
-        {/* Recorded GPS Breadcrumb Track */}
-        {!hasCustomGpx && recordedPoints.length > 1 && recordedPolylineStr && (
-          <polyline
-            points={recordedPolylineStr}
-            fill="none"
-            stroke="#38BDF8"
-            strokeWidth={4.5}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        )}
-
-        {/* Subtle Leader Lines Connecting Floating Labels to Their Pos / Camp Dots */}
         {placedLabels.map((lbl) => {
           const anchorX =
             lbl.anchor === 'right'
@@ -778,35 +950,6 @@ export const SlippyTileMap: React.FC<SlippyTileMapProps> = ({
             />
           );
         })}
-
-        {/* Live Hiker GPS Beacon */}
-        {hikerScreen && (
-          <g transform={`translate(${hikerScreen.x}, ${hikerScreen.y})`}>
-            <circle
-              cx={0}
-              cy={0}
-              r={18}
-              fill={trailPosition.isOffTrack ? '#F43F5E' : '#0EA5E9'}
-              fillOpacity={0.28}
-            />
-            <g transform={`rotate(${beaconRotationDeg})`}>
-              <polygon
-                points="0,-16 -6,-6 6,-6"
-                fill={trailPosition.isOffTrack ? '#F43F5E' : '#38BDF8'}
-                stroke="#FFFFFF"
-                strokeWidth={1.3}
-              />
-            </g>
-            <circle
-              cx={0}
-              cy={0}
-              r={6.5}
-              fill={trailPosition.isOffTrack ? '#F43F5E' : '#0EA5E9'}
-              stroke="#FFFFFF"
-              strokeWidth={2.5}
-            />
-          </g>
-        )}
       </svg>
 
       {/* Interactive Pos & Camp Area Markers + Readable Collision-Free Track Labels */}
@@ -866,6 +1009,8 @@ export const SlippyTileMap: React.FC<SlippyTileMapProps> = ({
                 e.stopPropagation();
                 const nextOpen = sheetPostId === post.id ? null : post.id;
                 setSheetPostId(nextOpen);
+                setSheetJunctionId(null);
+                setSheetWaypointId(null);
                 setSheetExpanded(Boolean(nextOpen && post.isCampRecommended));
                 onSelectPost(nextOpen ? post : null);
               }}
@@ -959,9 +1104,114 @@ export const SlippyTileMap: React.FC<SlippyTileMapProps> = ({
           );
         })}
 
+        {/* Curated Verified Trail Junction Hazard Markers */}
+        {junctionWarnings.map((junc) => {
+          const pt = toVisualScreen(junc.coordinates);
+          if (pt.x < -30 || pt.x > size.width + 30 || pt.y < -30 || pt.y > size.height + 30) {
+            return null;
+          }
+          const isSelected = sheetJunctionId === junc.id;
+          return (
+            <button
+              key={junc.id}
+              type="button"
+              data-map-interactive="true"
+              data-testid={`junction-marker-${junc.id}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                const next = sheetJunctionId === junc.id ? null : junc.id;
+                setSheetJunctionId(next);
+                setSheetPostId(null);
+                setSheetWaypointId(null);
+                onSelectJunction?.(next ? junc : null);
+              }}
+              style={{
+                position: 'absolute',
+                left: `${pt.x + 14}px`,
+                top: `${pt.y - 14}px`,
+                transform: 'translate(-50%, -50%)',
+                zIndex: isSelected ? 38 : 30,
+              }}
+              title={`Persimpangan Rawan: ${junc.name}`}
+              aria-label={`Persimpangan rawan ${junc.name}`}
+              className={`pointer-events-auto w-6 h-6 rounded-md rotate-45 border-[1.75px] bg-amber-400 text-slate-950 border-slate-950 shadow-md flex items-center justify-center touch-manipulation cursor-pointer ${
+                isSelected ? 'ring-2 ring-white scale-115' : ''
+              }`}
+            >
+              <GitFork className="w-3.5 h-3.5 -rotate-45" aria-hidden="true" />
+            </button>
+          );
+        })}
+
+        {/* Offline Personal Waypoint Pin Markers */}
+        {personalWaypoints.map((wp) => {
+          const pt = toVisualScreen(wp.coordinates);
+          if (pt.x < -30 || pt.x > size.width + 30 || pt.y < -30 || pt.y > size.height + 30) {
+            return null;
+          }
+          const isSelected = sheetWaypointId === wp.id;
+          const isTargeted = activeTargetWaypointId === wp.id;
+          const meta = WAYPOINT_CATEGORY_META[wp.category];
+          return (
+            <button
+              key={wp.id}
+              type="button"
+              data-map-interactive="true"
+              data-testid={`personal-pin-marker-${wp.id}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                const next = sheetWaypointId === wp.id ? null : wp.id;
+                setSheetWaypointId(next);
+                setSheetPostId(null);
+                setSheetJunctionId(null);
+              }}
+              style={{
+                position: 'absolute',
+                left: `${pt.x}px`,
+                top: `${pt.y}px`,
+                transform: 'translate(-50%, -100%)',
+                backgroundColor: meta.hex,
+                zIndex: isSelected || isTargeted ? 39 : 31,
+              }}
+              title={`Pin Pribadi: ${wp.label}`}
+              aria-label={`Pin pribadi ${wp.label}`}
+              className={`pointer-events-auto px-1.5 h-6 rounded-full border-2 border-white text-slate-950 shadow-lg inline-flex items-center gap-1 text-[9.5px] font-extrabold whitespace-nowrap touch-manipulation cursor-pointer ${
+                isTargeted || isSelected ? 'ring-2 ring-amber-300 scale-110' : ''
+              }`}
+            >
+              {renderWaypointCategoryIcon(wp.category, 'w-3 h-3 shrink-0')}
+              <span className="max-w-[78px] truncate">{wp.label}</span>
+            </button>
+          );
+        })}
+
+        {/* TrackBack Start Point Marker */}
+        {hasTrackBack && trackBackPath && (() => {
+          const startCoord = trackBackPath[trackBackPath.length - 1];
+          const pt = toVisualScreen(startCoord);
+          if (pt.x < -40 || pt.x > size.width + 40 || pt.y < -30 || pt.y > size.height + 30) {
+            return null;
+          }
+          return (
+            <div
+              data-testid="trackback-start-marker"
+              style={{
+                position: 'absolute',
+                left: `${pt.x}px`,
+                top: `${pt.y}px`,
+                transform: 'translate(-50%, -185%)',
+                zIndex: 42,
+              }}
+              className="px-2 py-0.5 rounded-md border border-orange-200 bg-orange-500 text-slate-950 text-[9.5px] font-extrabold shadow-md whitespace-nowrap"
+            >
+              Awal Jejak
+            </div>
+          );
+        })()}
+
         {/* Uploaded GPX Start / End / Waypoint Markers */}
         {gpxMarkers.map((wm) => {
-          const pt = toScreen(wm.coord);
+          const pt = toVisualScreen(wm.coord);
           if (pt.x < -50 || pt.x > size.width + 50 || pt.y < -30 || pt.y > size.height + 30) {
             return null;
           }
@@ -1017,8 +1267,43 @@ export const SlippyTileMap: React.FC<SlippyTileMapProps> = ({
         </div>
       </div>
 
-      {/* Right-Side Mobile-Friendly Zoom, Fit Trail & GPS Follow Controls */}
+      {/* Right-Side Mobile-Friendly Orientation, Zoom, Fit Trail, Labels & Quick Pin Controls */}
       <div className="absolute top-2.5 right-2.5 z-20 flex flex-col gap-1.5">
+        {onToggleMapOrientation && (
+          <button
+            type="button"
+            data-map-interactive="true"
+            data-testid="online-orientation-btn"
+            aria-pressed={mapOrientation === 'heading-up'}
+            onClick={onToggleMapOrientation}
+            aria-label={
+              mapOrientation === 'heading-up'
+                ? 'Orientasi Ikuti Arah Hadap aktif — ketuk untuk Utara di Atas'
+                : 'Orientasi Utara di Atas — ketuk untuk Ikuti Arah Hadap'
+            }
+            title={
+              mapOrientation === 'heading-up'
+                ? 'Ikuti Arah Hadap (ketuk untuk Utara di Atas)'
+                : 'Utara di Atas (ketuk untuk Ikuti Arah Hadap)'
+            }
+            className={`w-10 h-10 rounded-lg border shadow-md flex flex-col items-center justify-center touch-manipulation cursor-pointer ${
+              mapOrientation === 'heading-up'
+                ? 'bg-emerald-600 text-white border-emerald-300/80'
+                : 'bg-slate-950/88 text-white border-white/20 hover:bg-slate-900'
+            }`}
+          >
+            <Compass
+              className="w-4 h-4"
+              style={{
+                transform: `rotate(${mapRotationDeg}deg)`,
+                transition: batterySaver ? 'none' : 'transform 160ms ease-out',
+              }}
+            />
+            <span className="text-[8px] font-mono font-bold leading-none mt-0.5">
+              {mapOrientation === 'heading-up' ? 'HDG' : 'U'}
+            </span>
+          </button>
+        )}
         <button
           type="button"
           data-map-interactive="true"
@@ -1073,6 +1358,19 @@ export const SlippyTileMap: React.FC<SlippyTileMapProps> = ({
         >
           <Tag className="w-4 h-4" />
         </button>
+        {onOpenAddWaypoint && (
+          <button
+            type="button"
+            data-map-interactive="true"
+            data-testid="online-quick-pin-btn"
+            onClick={onOpenAddWaypoint}
+            aria-label="Tandai titik pin pribadi di posisi sekarang"
+            title="Tandai Titik Pribadi (Offline)"
+            className="w-10 h-10 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 border border-amber-200 shadow-md flex items-center justify-center touch-manipulation cursor-pointer"
+          >
+            <MapPinPlus className="w-4 h-4" />
+          </button>
+        )}
         {hikerCoords && (
           <button
             type="button"
@@ -1091,8 +1389,123 @@ export const SlippyTileMap: React.FC<SlippyTileMapProps> = ({
         )}
       </div>
 
+      {/* Slim Bottom Sheet: Verified Junction Hazard Warning */}
+      {activeSheetJunction && (
+        <div
+          data-map-interactive="true"
+          data-testid="map-junction-bottom-sheet"
+          className="absolute bottom-2 left-2 right-2 z-30 rounded-xl bg-slate-950/96 text-white border border-amber-400/60 backdrop-blur-md shadow-xl overflow-hidden"
+        >
+          <div className="flex items-start justify-between gap-2 px-3 py-2.5">
+            <div className="flex items-start gap-2 min-w-0">
+              <span className="w-6 h-6 rounded-md bg-amber-400 text-slate-950 flex items-center justify-center shrink-0 mt-0.5">
+                <GitFork className="w-3.5 h-3.5" />
+              </span>
+              <div className="min-w-0 space-y-1">
+                <p className="text-xs font-bold text-amber-300 truncate">
+                  Persimpangan Rawan · {activeSheetJunction.name}
+                </p>
+                <p className="text-[11px] text-white leading-relaxed">
+                  <strong>Arah {climbDirection === 'turun' ? 'Turun' : 'Naik'}:</strong>{' '}
+                  {climbDirection === 'turun'
+                    ? activeSheetJunction.correctDirectionDescent
+                    : activeSheetJunction.correctDirectionAscent}
+                </p>
+                <p className="text-[10.5px] text-amber-200/90 leading-relaxed">
+                  <strong>Waspada:</strong> {activeSheetJunction.wrongTurnHazard}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setSheetJunctionId(null);
+                onSelectJunction?.(null);
+              }}
+              aria-label="Tutup detail persimpangan"
+              className="p-1 rounded-md hover:bg-white/10 text-slate-300 shrink-0 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Slim Bottom Sheet: Personal Offline Waypoint Pin */}
+      {!activeSheetJunction && activeSheetWaypoint && (() => {
+        const origin = hikerCoords ?? alignedPosts[0]?.coordinates ?? mountain.center;
+        const distM = Math.round(haversineDistanceKm(origin, activeSheetWaypoint.coordinates) * 1000);
+        const bearing = calculateBearingDegrees(origin, activeSheetWaypoint.coordinates);
+        const meta = WAYPOINT_CATEGORY_META[activeSheetWaypoint.category];
+        const isTargeted = activeTargetWaypointId === activeSheetWaypoint.id;
+        return (
+          <div
+            data-map-interactive="true"
+            data-testid="map-waypoint-bottom-sheet"
+            className="absolute bottom-2 left-2 right-2 z-30 rounded-xl bg-slate-950/96 text-white border border-white/20 backdrop-blur-md shadow-xl overflow-hidden"
+          >
+            <div className="px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <span
+                  className="w-6 h-6 rounded-lg text-slate-950 flex items-center justify-center shrink-0"
+                  style={{ backgroundColor: meta.hex }}
+                >
+                  {renderWaypointCategoryIcon(activeSheetWaypoint.category, 'w-3.5 h-3.5')}
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-white truncate">
+                    {activeSheetWaypoint.label}
+                  </p>
+                  <p className="text-[10.5px] font-mono text-slate-300 tabular-nums truncate">
+                    {meta.label} · {activeSheetWaypoint.elevationM}m · {formatDistanceCompact(distM)} ({bearing}°)
+                    {activeSheetWaypoint.note ? ` · ${activeSheetWaypoint.note}` : ''}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {onTargetWaypoint && (
+                  <button
+                    type="button"
+                    onClick={() => onTargetWaypoint(activeSheetWaypoint)}
+                    className={`min-h-[32px] px-2.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
+                      isTargeted
+                        ? 'bg-amber-400 text-slate-950'
+                        : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
+                    }`}
+                  >
+                    <Compass className="w-3.5 h-3.5" />
+                    {isTargeted ? 'Target Aktif' : 'Arahkan Kompas'}
+                  </button>
+                )}
+                {onDeleteWaypoint && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onDeleteWaypoint(activeSheetWaypoint.id);
+                      setSheetWaypointId(null);
+                    }}
+                    aria-label={`Hapus pin ${activeSheetWaypoint.label}`}
+                    className="min-h-[32px] min-w-[32px] rounded-lg bg-red-500/20 hover:bg-red-500/35 text-red-300 flex items-center justify-center cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSheetWaypointId(null)}
+                  aria-label="Tutup detail pin pribadi"
+                  className="p-1 rounded-md hover:bg-white/10 text-slate-300 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Slim 1-Row Bottom Toast / Expandable Thin Bottom Sheet for Selected Pos & Camp Area */}
-      {activeSheetPost && (
+      {!activeSheetJunction && !activeSheetWaypoint && activeSheetPost && (
         <div
           data-map-interactive="true"
           data-testid="map-pos-bottom-sheet"
@@ -1191,7 +1604,7 @@ export const SlippyTileMap: React.FC<SlippyTileMapProps> = ({
       )}
 
       {/* Compact Legend & Attribution Footer (hidden when bottom sheet is open so no overlap) */}
-      {!activeSheetPost && (
+      {!hasAnyBottomSheet && (
         <>
           <div className="absolute bottom-1.5 left-2 z-20 flex items-center gap-2 px-2 py-1 rounded-md bg-slate-950/82 border border-white/15 text-[9.5px] text-slate-100 pointer-events-none">
             <span className="inline-flex items-center gap-1">
@@ -1203,9 +1616,14 @@ export const SlippyTileMap: React.FC<SlippyTileMapProps> = ({
             <span className="inline-flex items-center gap-1">
               <span className="w-2 h-2 rounded-full bg-amber-400 inline-block" /> Puncak
             </span>
-            <span className="hidden sm:inline-flex items-center gap-1">
-              <Droplets className="w-2.5 h-2.5 text-sky-300" /> Air
+            <span className="inline-flex items-center gap-1 text-amber-300">
+              <GitFork className="w-2.5 h-2.5" /> Simpang
             </span>
+            {hasTrackBack && (
+              <span className="inline-flex items-center gap-1 text-orange-400 font-semibold">
+                <span className="w-2 h-0.5 bg-orange-400 inline-block" /> Balik
+              </span>
+            )}
           </div>
           <div className="absolute bottom-1.5 right-2 z-20 px-1.5 py-0.5 rounded bg-slate-950/70 text-[9.5px] text-slate-200 pointer-events-none">
             {mode === 'satellite' ? 'Esri World Imagery · OSM' : 'OpenTopoMap · OpenStreetMap'}
