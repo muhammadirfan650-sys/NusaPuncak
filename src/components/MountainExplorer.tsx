@@ -23,6 +23,7 @@ import {
   calculateElevationProfileStats,
   formatDurationCompact,
 } from '../utils/hikingMath';
+import { getCampAreasForPosts } from '../utils/mapLabels';
 import { ElevationProfile } from './ElevationProfile';
 
 interface MountainExplorerProps {
@@ -103,6 +104,10 @@ export const MountainExplorer: React.FC<MountainExplorerProps> = ({
 
   const isPackSaved = Boolean(offlinePacks[selectedMountain.id]);
   const activeBasecamp = selectedMountain.activeBasecamp ?? selectedMountain.basecamps[0];
+  const campAreas = useMemo(
+    () => getCampAreasForPosts(selectedMountain.posts),
+    [selectedMountain.posts]
+  );
 
   return (
     <div className="space-y-6 sm:space-y-8">
@@ -358,6 +363,80 @@ export const MountainExplorer: React.FC<MountainExplorerProps> = ({
           </p>
         </div>
 
+        {/* Informasi Camp Area Resmi Panel */}
+        {campAreas.length > 0 && (
+          <div
+            data-testid="explorer-camp-area-panel"
+            className="mt-4 sm:mt-5 rounded-xl border border-emerald-500/35 bg-emerald-500/[0.06] dark:bg-emerald-950/25 p-3.5 sm:p-4 space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                <Tent className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                Informasi Camp Area Resmi ({campAreas.length} Lokasi)
+              </h3>
+              <span className="text-[11px] text-emerald-700 dark:text-emerald-300 font-medium">
+                Ketuk untuk melihat titik camp di peta track
+              </span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {campAreas.map((camp) => {
+                const hasWater = camp.facilities.includes('Air');
+                return (
+                  <div
+                    key={camp.id}
+                    className="rounded-xl border border-emerald-500/25 bg-white dark:bg-[#0D131A] p-3 flex flex-col justify-between gap-2.5"
+                  >
+                    <div>
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100">
+                          {camp.name}
+                        </p>
+                        <span className="font-mono text-xs font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums shrink-0">
+                          {camp.elevationM.toLocaleString('id-ID')} mdpl
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">
+                        {camp.campNote || camp.terrainNote}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800/80 text-[11px]">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                          {camp.cumulativeKm} km dari BC
+                        </span>
+                        <span aria-hidden="true" className="text-slate-400">·</span>
+                        <span
+                          className={
+                            hasWater
+                              ? 'text-sky-600 dark:text-sky-400 font-semibold inline-flex items-center gap-1'
+                              : 'text-amber-600 dark:text-amber-400 font-medium'
+                          }
+                        >
+                          {hasWater ? (
+                            <>
+                              <Droplets className="w-3 h-3" /> Ada Sumber Air
+                            </>
+                          ) : (
+                            'Tanpa Air — Bawa dari Bawah'
+                          )}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onOpenPostOnMap(selectedMountain, camp)}
+                        className="text-emerald-600 dark:text-emerald-400 font-semibold hover:underline inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <MapPin className="w-3 h-3" />
+                        Peta Camp
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Elevation Profile Chart */}
         <div className="mt-4 sm:mt-5">
           <ElevationProfile
@@ -404,8 +483,13 @@ export const MountainExplorer: React.FC<MountainExplorerProps> = ({
                         {post.name}
                       </button>
                       {post.isCampRecommended && (
-                        <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-1">
-                          <Tent className="w-3.5 h-3.5" /> Rekomendasi Camp
+                        <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/35 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 inline-flex items-center gap-1">
+                          <Tent className="w-3 h-3" /> Camp Area Resmi
+                        </span>
+                      )}
+                      {post.facilities.includes('Air') && (
+                        <span className="text-[11px] font-medium text-sky-600 dark:text-sky-400 inline-flex items-center gap-0.5">
+                          <Droplets className="w-3 h-3" /> Sumber Air
                         </span>
                       )}
                       {post.isSummit && (
@@ -417,6 +501,11 @@ export const MountainExplorer: React.FC<MountainExplorerProps> = ({
                     <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 leading-relaxed">
                       {post.terrainNote}
                     </p>
+                    {post.campNote && (
+                      <p className="mt-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-[11px] text-emerald-800 dark:text-emerald-200 leading-relaxed">
+                        <strong className="font-semibold">Info Camp:</strong> {post.campNote}
+                      </p>
+                    )}
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1.5 text-xs text-slate-500 dark:text-slate-400">
                       <span className="font-mono tabular-nums">
                         {post.coordinates.lat.toFixed(4)}, {post.coordinates.lng.toFixed(4)}

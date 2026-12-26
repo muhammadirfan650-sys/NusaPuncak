@@ -6,7 +6,7 @@ import {
   SavedTrackSession,
   TrackPoint,
 } from '../types/hiking';
-import { buildRealisticTrailPath, haversineDistanceKm } from './hikingMath';
+import { alignPostsToTrail, buildRealisticTrailPath, haversineDistanceKm } from './hikingMath';
 
 export interface ParsedGpxTrack {
   name: string;
@@ -51,7 +51,9 @@ export function generateOfficialRouteGpx(
   const safeName = escapeXml(courseName);
   const nowIso = new Date().toISOString();
 
-  const waypoints = mountain.posts
+  const syncedPosts = alignPostsToTrail(mountain.posts, realTrailCoords);
+
+  const waypoints = syncedPosts
     .map((post: HikingPost, idx: number) => {
       const sym = post.isSummit
         ? 'Summit'
@@ -79,7 +81,7 @@ export function generateOfficialRouteGpx(
     .join('\n');
 
   // Export real OSM/GPX footpath coordinates when available, or clean Pos-to-Pos route
-  const trackPoints = buildRealisticTrailPath(mountain.posts, realTrailCoords).map((pt) => ({
+  const trackPoints = buildRealisticTrailPath(syncedPosts, realTrailCoords).map((pt) => ({
     lat: pt.lat,
     lng: pt.lng,
     ele: pt.elevationM,

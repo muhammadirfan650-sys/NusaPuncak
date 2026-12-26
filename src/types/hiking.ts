@@ -20,6 +20,7 @@ export interface HikingPost {
   coordinates: Coordinates;
   facilities: PostFacility[];
   terrainNote: string;
+  campNote?: string;
   isCampRecommended?: boolean;
   isSummit?: boolean;
 }

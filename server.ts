@@ -168,10 +168,40 @@ function downsampleCoords(coords: Coord[], maxPoints: number): Coord[] {
   );
 }
 
+function parseWaypointsParam(raw: unknown): Coord[] {
+  if (typeof raw !== 'string' || !raw.trim()) return [];
+  const parts = raw.split(';').slice(0, 20);
+  const coords: Coord[] = [];
+  for (const part of parts) {
+    const [latStr, lngStr] = part.split(',');
+    const lat = Number(latStr);
+    const lng = Number(lngStr);
+    if (
+      Number.isFinite(lat) &&
+      Number.isFinite(lng) &&
+      Math.abs(lat) <= 90 &&
+      Math.abs(lng) <= 180
+    ) {
+      coords.push({ lat, lng });
+    }
+  }
+  return coords;
+}
+
+function polylineDirectKm(waypoints: Coord[]): number {
+  let sum = 0;
+  for (let i = 1; i < waypoints.length; i++) {
+    sum += haversineMeters(waypoints[i - 1], waypoints[i]) / 1000;
+  }
+  return sum;
+}
+
 async function fetchValidatedOsrmRoute(
   waypoints: Coord[],
   expectedKm: number,
-  directKm: number
+  directKm: number,
+  maxSnapStartM = 650,
+  maxSnapEndM = 750
 ): Promise<{
   distanceKm: number;
   trailNames: string[];
@@ -193,7 +223,7 @@ async function fetchValidatedOsrmRoute(
   const route = data?.routes?.[0];
   const rawCoords: Array<[number, number]> = route?.geometry?.coordinates || [];
   const osmDistKm = Number(((route?.distance || 0) / 1000).toFixed(2));
-  if (rawCoords.length < 4 || osmDistKm <= 0.25) return null;
+  if (rawCoords.length < 2 || osmDistKm <= 0.08) return null;
 
   const first = waypoints[0];
   const last = waypoints[waypoints.length - 1];
@@ -207,14 +237,24 @@ async function fetchValidatedOsrmRoute(
   const snapEndM = haversineMeters(last, routeEnd);
 
   // Reject routes whose OSRM snapped start/end drifted far onto village highways
-  if (snapStartM > 650 || snapEndM > 750) {
+  if (snapStartM > maxSnapStartM || snapEndM > maxSnapEndM) {
     return null;
   }
 
+  // Also reject if any intermediate waypoint snapped > 550m away from the mountain ridge
+  if (Array.isArray(data?.waypoints) && data.waypoints.length === waypoints.length) {
+    for (let i = 1; i < waypoints.length - 1; i++) {
+      const wpDist = Number(data.waypoints[i]?.distance ?? 0);
+      if (Number.isFinite(wpDist) && wpDist > 550) {
+        return null;
+      }
+    }
+  }
+
   // Reject unrealistic highway loops/detours that exceed genuine mountain switchback ratio
-  const minReasonableKm = Math.max(0.3, directKm * 0.85);
-  const maxByExpected = expectedKm > 0 ? expectedKm * 1.75 : directKm * 2.5;
-  const maxByDirect = Math.max(directKm * 2.65 + 1.5, 4.5);
+  const minReasonableKm = Math.max(0.08, directKm * 0.82);
+  const maxByExpected = expectedKm > 0 ? expectedKm * 1.85 : directKm * 2.8 + 1.5;
+  const maxByDirect = Math.max(directKm * 2.9 + 1.5, 4.5);
   const maxReasonableKm = Math.min(maxByExpected, maxByDirect);
 
   if (osmDistKm < minReasonableKm || osmDistKm > maxReasonableKm) {
@@ -235,6 +275,80 @@ async function fetchValidatedOsrmRoute(
     distanceKm: osmDistKm,
     trailNames: Array.from(new Set(stepNames)).slice(0, 6),
     coordinates: downsampleCoords(mapped, 900),
+  };
+}
+
+/**
+ * Validated leg-by-leg OSRM stitching fallback for trails where OSM covers most
+ * Pos-to-Pos segments (>= 60%) but has an unmapped summit/caldera gap.
+ * Never fabricates synthetic zig-zags for unmapped segments.
+ */
+async function fetchStitchedOsrmRoute(
+  waypoints: Coord[]
+): Promise<{
+  distanceKm: number;
+  trailNames: string[];
+  coordinates: Coord[];
+  isPartial: boolean;
+} | null> {
+  if (waypoints.length < 3) return null;
+
+  const totalLegs = waypoints.length - 1;
+  const stitchedCoords: Coord[] = [];
+  const allTrailNames: string[] = [];
+  let totalKm = 0;
+  let osmLegCount = 0;
+
+  for (let i = 0; i < totalLegs; i++) {
+    const a = waypoints[i];
+    const b = waypoints[i + 1];
+    const legDirectKm = haversineMeters(a, b) / 1000;
+    const maxLegKm = Math.max(legDirectKm * 2.9 + 1.0, 4.0);
+
+    let legResult: {
+      distanceKm: number;
+      trailNames: string[];
+      coordinates: Coord[];
+    } | null = null;
+
+    try {
+      legResult = await fetchValidatedOsrmRoute(
+        [a, b],
+        maxLegKm,
+        legDirectKm,
+        450,
+        450
+      );
+    } catch {
+      legResult = null;
+    }
+
+    if (legResult && legResult.coordinates.length >= 2 && legResult.distanceKm <= maxLegKm) {
+      osmLegCount++;
+      totalKm += legResult.distanceKm;
+      allTrailNames.push(...legResult.trailNames);
+      const toAdd =
+        stitchedCoords.length > 0 ? legResult.coordinates.slice(1) : legResult.coordinates;
+      stitchedCoords.push(...toAdd);
+    } else {
+      // Honest straight segment between Pos endpoints for unmapped OSM gap
+      totalKm += legDirectKm;
+      if (stitchedCoords.length === 0) {
+        stitchedCoords.push(a);
+      }
+      stitchedCoords.push(b);
+    }
+  }
+
+  if (osmLegCount / totalLegs < 0.6 || stitchedCoords.length < 4) {
+    return null;
+  }
+
+  return {
+    distanceKm: Number(totalKm.toFixed(2)),
+    trailNames: Array.from(new Set(allTrailNames)).slice(0, 6),
+    coordinates: downsampleCoords(stitchedCoords, 900),
+    isPartial: osmLegCount < totalLegs,
   };
 }
 
@@ -359,6 +473,7 @@ async function startServer() {
   const trailRouteCache = new Map<string, { payload: unknown; expiresAt: number }>();
 
   app.get('/api/trail-route', async (req, res) => {
+    const parsedWaypoints = parseWaypointsParam(req.query.waypoints);
     const startLat = Number(req.query.startLat);
     const startLng = Number(req.query.startLng);
     const endLat = Number(req.query.endLat);
@@ -367,53 +482,86 @@ async function startServer() {
     const midLng = req.query.midLng !== undefined ? Number(req.query.midLng) : NaN;
     const expectedKm = Number(req.query.expectedKm) || 0;
 
-    if (
-      !Number.isFinite(startLat) ||
-      !Number.isFinite(startLng) ||
-      !Number.isFinite(endLat) ||
-      !Number.isFinite(endLng) ||
-      Math.abs(startLat) > 90 ||
-      Math.abs(endLat) > 90 ||
-      Math.abs(startLng) > 180 ||
-      Math.abs(endLng) > 180
-    ) {
-      res.status(400).json({ error: 'Koordinat jalur tidak valid.' });
-      return;
+    let waypoints: Coord[] = parsedWaypoints;
+    if (waypoints.length < 2) {
+      if (
+        !Number.isFinite(startLat) ||
+        !Number.isFinite(startLng) ||
+        !Number.isFinite(endLat) ||
+        !Number.isFinite(endLng) ||
+        Math.abs(startLat) > 90 ||
+        Math.abs(endLat) > 90 ||
+        Math.abs(startLng) > 180 ||
+        Math.abs(endLng) > 180
+      ) {
+        res.status(400).json({ error: 'Koordinat jalur tidak valid.' });
+        return;
+      }
+      const hasMid =
+        Number.isFinite(midLat) &&
+        Number.isFinite(midLng) &&
+        Math.abs(midLat) <= 90 &&
+        Math.abs(midLng) <= 180;
+      waypoints = hasMid
+        ? [
+            { lat: startLat, lng: startLng },
+            { lat: midLat, lng: midLng },
+            { lat: endLat, lng: endLng },
+          ]
+        : [
+            { lat: startLat, lng: startLng },
+            { lat: endLat, lng: endLng },
+          ];
     }
 
-    const hasMid =
-      Number.isFinite(midLat) &&
-      Number.isFinite(midLng) &&
-      Math.abs(midLat) <= 90 &&
-      Math.abs(midLng) <= 180;
-
-    const cacheKey = `v3:${startLat.toFixed(4)},${startLng.toFixed(4)}->${endLat.toFixed(4)},${endLng.toFixed(4)}${hasMid ? `|${midLat.toFixed(4)},${midLng.toFixed(4)}` : ''}`;
+    const cacheKey = `v5:${waypoints
+      .map((pt) => `${pt.lat.toFixed(4)},${pt.lng.toFixed(4)}`)
+      .join(';')}`;
     const cached = trailRouteCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
       res.json(cached.payload);
       return;
     }
 
-    const start: Coord = { lat: startLat, lng: startLng };
-    const end: Coord = { lat: endLat, lng: endLng };
-    const directKm = haversineMeters(start, end) / 1000;
+    const start = waypoints[0];
+    const end = waypoints[waypoints.length - 1];
+    const directKm = Math.max(haversineMeters(start, end) / 1000, polylineDirectKm(waypoints));
 
     try {
-      let validated = hasMid
-        ? await fetchValidatedOsrmRoute(
-            [start, { lat: midLat, lng: midLng }, end],
-            expectedKm,
-            directKm
-          )
-        : null;
-      if (!validated) {
-        validated = await fetchValidatedOsrmRoute([start, end], expectedKm, directKm);
+      // 1. Try full multi-Pos OSRM ridge routing first so path honors every verified Pos
+      let validated: {
+        distanceKm: number;
+        trailNames: string[];
+        coordinates: Coord[];
+        isPartial?: boolean;
+      } | null = await fetchValidatedOsrmRoute(waypoints, expectedKm, directKm);
+
+      // 2. Fallback to start -> mid -> end if an intermediate Pos has a minor OSM gap
+      if (!validated && waypoints.length > 3) {
+        const mid = waypoints[Math.floor(waypoints.length / 2)];
+        validated = await fetchValidatedOsrmRoute([start, mid, end], expectedKm, directKm);
+      }
+
+      // 3. Fallback to start -> end direct OSM footpath
+      if (!validated && waypoints.length > 2) {
+        validated = await fetchValidatedOsrmRoute(
+          [start, end],
+          expectedKm,
+          haversineMeters(start, end) / 1000
+        );
+      }
+
+      // 4. Validated leg-by-leg stitching when >=60% of Pos-to-Pos legs exist on OSM
+      if (!validated && waypoints.length >= 3) {
+        validated = await fetchStitchedOsrmRoute(waypoints);
       }
 
       if (validated) {
         const payload = {
           source: 'osm-foot',
-          sourceLabel: 'Jalur Asli OpenStreetMap',
+          sourceLabel: validated.isPartial
+            ? 'Jalur Asli OpenStreetMap (Sebagian Segmen Panduan Langsung)'
+            : 'Jalur Asli OpenStreetMap',
           distanceKm: validated.distanceKm,
           trailNames: validated.trailNames,
           coordinates: validated.coordinates,

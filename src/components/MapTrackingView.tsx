@@ -7,6 +7,7 @@ import {
   BellOff,
   CheckCircle2,
   Download,
+  Droplets,
   FileDown,
   Layers,
   MapPin,
@@ -15,6 +16,7 @@ import {
   Play,
   RotateCcw,
   Save,
+  Tent,
   Trash2,
   WifiOff,
   X,
@@ -37,6 +39,7 @@ import {
   formatStopwatch,
   generateGpxXml,
 } from '../utils/hikingMath';
+import { getCampAreasForPosts } from '../utils/mapLabels';
 import { OffTrackAlarmUiState } from './ActiveClimbPanel';
 import { ElevationProfile } from './ElevationProfile';
 import { GarminSyncCard } from './GarminSyncCard';
@@ -184,6 +187,11 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
 
   const activeBasecampId =
     selectedMountain.activeBasecamp?.id ?? selectedMountain.basecamps[0]?.id;
+
+  const campAreas = useMemo(
+    () => getCampAreasForPosts(selectedMountain.posts),
+    [selectedMountain.posts]
+  );
 
   return (
     <div className="space-y-4 sm:space-y-6">
@@ -359,6 +367,77 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
             trailLoading={trailLoading}
             batterySaver={batterySaverMode}
           />
+
+          {/* Official Camp Areas Strip synced with Track Map */}
+          {campAreas.length > 0 && (
+            <div
+              data-testid="map-camp-area-strip"
+              className="rounded-2xl border border-emerald-500/30 bg-emerald-500/[0.06] dark:bg-emerald-950/20 p-3.5 sm:p-4 space-y-2.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Tent className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <h2 className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Camp Area Resmi · {selectedMountain.activeBasecamp?.shortName ?? selectedMountain.mainRoute}
+                  </h2>
+                </div>
+                <span className="text-[11px] font-mono text-emerald-700 dark:text-emerald-300 tabular-nums shrink-0">
+                  {campAreas.length} Titik Camp
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {campAreas.map((camp) => {
+                  const isActive = selectedPost?.id === camp.id;
+                  const hasWater = camp.facilities.includes('Air');
+                  return (
+                    <button
+                      key={camp.id}
+                      type="button"
+                      onClick={() => onSelectPost(camp)}
+                      className={`text-left p-3 rounded-xl border transition-colors cursor-pointer ${
+                        isActive
+                          ? 'border-emerald-500 bg-emerald-500/15 ring-1 ring-emerald-500/30'
+                          : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A22] hover:border-emerald-500/50'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                          {camp.name}
+                        </span>
+                        <span className="text-[11px] font-mono font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums shrink-0">
+                          {camp.elevationM.toLocaleString('id-ID')}m
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-1 line-clamp-2 leading-relaxed">
+                        {camp.campNote || camp.terrainNote}
+                      </p>
+                      <div className="flex items-center gap-2 mt-1.5 text-[10.5px] font-mono">
+                        <span className="text-slate-500 dark:text-slate-400 tabular-nums">
+                          {camp.cumulativeKm} km dari BC
+                        </span>
+                        <span aria-hidden="true" className="text-slate-400">·</span>
+                        <span
+                          className={
+                            hasWater
+                              ? 'text-sky-600 dark:text-sky-400 font-sans font-semibold inline-flex items-center gap-0.5'
+                              : 'text-amber-600 dark:text-amber-400 font-sans font-medium'
+                          }
+                        >
+                          {hasWater ? (
+                            <>
+                              <Droplets className="w-3 h-3" /> Ada Air
+                            </>
+                          ) : (
+                            'Bawa Air Sendiri'
+                          )}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Elevation Profile synchronized with live hiker progress */}
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A22] p-5">
@@ -775,12 +854,18 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
 
       {/* Quick Pos Jump Strip */}
       <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A22] p-4 sm:p-5">
-        <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 mb-3">
-          Daftar Pos di {selectedMountain.mainRoute}
-        </h3>
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+            Daftar Pos di {selectedMountain.mainRoute}
+          </h3>
+          <span className="text-xs font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+            {selectedMountain.posts.length} Titik · {campAreas.length} Camp Area
+          </span>
+        </div>
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
           {selectedMountain.posts.map((post, idx) => {
             const active = selectedPost?.id === post.id;
+            const hasWater = post.facilities.includes('Air');
             return (
               <button
                 key={post.id}
@@ -789,12 +874,34 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
                 className={`p-3 rounded-xl border text-left min-h-[44px] cursor-pointer ${
                   active
                     ? 'border-emerald-500 bg-emerald-500/10'
+                    : post.isCampRecommended
+                    ? 'border-emerald-500/35 bg-emerald-500/[0.04] hover:bg-emerald-500/10'
                     : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50'
                 }`}
               >
                 <div className="flex items-center justify-between gap-1.5 text-[11px] sm:text-xs">
-                  <span className="font-mono font-semibold text-emerald-600 dark:text-emerald-400">
-                    {post.isSummit ? '▲ PUNCAK' : `POS ${idx}`}
+                  <span
+                    className={`font-mono font-semibold inline-flex items-center gap-1 ${
+                      post.isSummit
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : post.isCampRecommended
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : idx === 0
+                        ? 'text-blue-600 dark:text-blue-400'
+                        : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {post.isSummit ? (
+                      '▲ PUNCAK'
+                    ) : post.isCampRecommended ? (
+                      <>
+                        <Tent className="w-3 h-3 shrink-0" /> CAMP
+                      </>
+                    ) : idx === 0 ? (
+                      'BASECAMP'
+                    ) : (
+                      `POS ${idx}`
+                    )}
                   </span>
                   <span className="font-mono text-slate-500 dark:text-slate-400 tabular-nums">
                     {post.elevationM}m
@@ -804,7 +911,11 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
                   {post.name}
                 </p>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 flex items-center gap-1 truncate">
-                  <MapPin className="w-3 h-3 shrink-0" />
+                  {hasWater ? (
+                    <Droplets className="w-3 h-3 text-sky-500 shrink-0" />
+                  ) : (
+                    <MapPin className="w-3 h-3 shrink-0" />
+                  )}
                   <span className="truncate">
                     {post.cumulativeKm} km · {post.facilities.slice(0, 2).join(', ') || 'Terbuka'}
                   </span>

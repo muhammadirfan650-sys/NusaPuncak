@@ -1,5 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, LocateFixed, Maximize2, Minus, Plus, X } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronUp,
+  Droplets,
+  LocateFixed,
+  Maximize2,
+  Minus,
+  Plus,
+  Tag,
+  Tent,
+  X,
+} from 'lucide-react';
 import {
   Coordinates,
   HikingPost,
@@ -8,6 +19,7 @@ import {
   TrackPoint,
 } from '../types/hiking';
 import { TrailPositionStatus } from '../utils/hikingMath';
+import { computeCollisionFreeLabels, getPostMapRole } from '../utils/mapLabels';
 
 export interface SlippyTileMapProps {
   mode: 'terrain' | 'satellite';
@@ -155,6 +167,7 @@ export const SlippyTileMap: React.FC<SlippyTileMapProps> = ({
   const [fallbackTiles, setFallbackTiles] = useState<Record<string, boolean>>({});
   const [sheetPostId, setSheetPostId] = useState<string | null>(null);
   const [sheetExpanded, setSheetExpanded] = useState(false);
+  const [showLabels, setShowLabels] = useState(true);
 
   const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const dragStartRef = useRef<{
@@ -208,8 +221,11 @@ export const SlippyTileMap: React.FC<SlippyTileMapProps> = ({
   useEffect(() => {
     if (selectedPost && alignedPosts.some((p) => p.id === selectedPost.id)) {
       setSheetPostId(selectedPost.id);
+      if (selectedPost.isCampRecommended) {
+        setSheetExpanded(true);
+      }
     }
-  }, [selectedPost?.id, alignedPosts]);
+  }, [selectedPost?.id, selectedPost?.isCampRecommended, alignedPosts]);
 
   const fitTrail = useCallback(() => {
     const pts = hasCustomGpx && customGpxRoute
@@ -451,8 +467,8 @@ export const SlippyTileMap: React.FC<SlippyTileMapProps> = ({
           pt.x >= -60 && pt.x <= size.width + 60 && pt.y >= -40 && pt.y <= size.height + 40
       );
 
-    // Keep Basecamp (idx=0), Summit, and currently selected Pos unclustered
-    const shouldCluster = zoom < 13.6;
+    // Keep Basecamp (idx=0), Summit, Camp Areas, and currently selected Pos unclustered
+    const shouldCluster = zoom < 13.0;
     if (!shouldCluster) {
       return visible.map(({ post, idx, pt }) => ({
         kind: 'post',
@@ -464,12 +480,17 @@ export const SlippyTileMap: React.FC<SlippyTileMapProps> = ({
       }));
     }
 
-    const clusterRadiusPx = zoom < 12.2 ? 44 : 34;
+    const clusterRadiusPx = zoom < 11.8 ? 32 : 24;
     const pinned: ClusteredMarkerItem[] = [];
     const intermediates: Array<{ post: HikingPost; idx: number; pt: { x: number; y: number } }> = [];
 
     for (const item of visible) {
-      if (item.idx === 0 || item.post.isSummit || item.post.id === sheetPostId) {
+      if (
+        item.idx === 0 ||
+        item.post.isSummit ||
+        item.post.isCampRecommended ||
+        item.post.id === sheetPostId
+      ) {
         pinned.push({
           kind: 'post',
           id: item.post.id,
@@ -552,10 +573,43 @@ export const SlippyTileMap: React.FC<SlippyTileMapProps> = ({
 
   const hikerScreen = hikerCoords ? toScreen(hikerCoords) : null;
   const beaconRotationDeg = hikerHeadingDeg ?? trailPosition.bearingToNextPostDeg ?? 0;
-  const isSlimBadgeMode = zoom < 13.8;
   const activeSheetPost = sheetPostId
     ? alignedPosts.find((p) => p.id === sheetPostId) ?? null
     : null;
+
+  // Collision-free readable labels for Basecamp, Camp Areas, Summit, and Pos markers
+  const placedLabels = useMemo(() => {
+    if (!showLabels) return [];
+    const labelInputs = clusteredMarkers
+      .filter((item): item is ClusteredMarkerItem & { post: HikingPost; postIdx: number } =>
+        item.kind === 'post' && Boolean(item.post)
+      )
+      .map((item) => ({
+        id: item.post.id,
+        post: item.post,
+        idx: item.postIdx ?? 0,
+        x: item.x,
+        y: item.y,
+        isSelected: item.post.id === sheetPostId,
+      }));
+
+    return computeCollisionFreeLabels(labelInputs, size.width, size.height, {
+      marginTop: 52,
+      marginBottom: activeSheetPost ? (sheetExpanded ? 130 : 62) : 42,
+      marginX: 8,
+      marginRight: 58,
+      compact: size.width < 460 || compact,
+    });
+  }, [
+    showLabels,
+    clusteredMarkers,
+    sheetPostId,
+    size.width,
+    size.height,
+    activeSheetPost,
+    sheetExpanded,
+    compact,
+  ]);
 
   return (
     <div
@@ -691,6 +745,40 @@ export const SlippyTileMap: React.FC<SlippyTileMapProps> = ({
           />
         )}
 
+        {/* Subtle Leader Lines Connecting Floating Labels to Their Pos / Camp Dots */}
+        {placedLabels.map((lbl) => {
+          const anchorX =
+            lbl.anchor === 'right'
+              ? lbl.boxX
+              : lbl.anchor === 'left'
+              ? lbl.boxX + lbl.width
+              : lbl.boxX + lbl.width / 2;
+          const anchorY =
+            lbl.anchor === 'bottom'
+              ? lbl.boxY
+              : lbl.anchor === 'top'
+              ? lbl.boxY + lbl.height
+              : lbl.boxY + lbl.height / 2;
+          return (
+            <line
+              key={`leader-${lbl.id}`}
+              x1={lbl.x}
+              y1={lbl.y}
+              x2={anchorX}
+              y2={anchorY}
+              stroke={
+                lbl.isCampArea
+                  ? 'rgba(52, 211, 153, 0.85)'
+                  : lbl.role === 'summit'
+                  ? 'rgba(251, 191, 36, 0.85)'
+                  : 'rgba(255, 255, 255, 0.65)'
+              }
+              strokeWidth={1.3}
+              strokeDasharray="2.5 2"
+            />
+          );
+        })}
+
         {/* Live Hiker GPS Beacon */}
         {hikerScreen && (
           <g transform={`translate(${hikerScreen.x}, ${hikerScreen.y})`}>
@@ -721,7 +809,7 @@ export const SlippyTileMap: React.FC<SlippyTileMapProps> = ({
         )}
       </svg>
 
-      {/* Interactive Pos Markers (Zoom-Out Clustered + Slim Badges) */}
+      {/* Interactive Pos & Camp Area Markers + Readable Collision-Free Track Labels */}
       <div className="absolute inset-0 pointer-events-none overflow-hidden">
         {clusteredMarkers.map((item) => {
           if (item.kind === 'cluster' && item.posts && item.centerCoord) {
@@ -755,14 +843,18 @@ export const SlippyTileMap: React.FC<SlippyTileMapProps> = ({
           if (!item.post) return null;
           const post = item.post;
           const idx = item.postIdx ?? 0;
+          const role = getPostMapRole(post, idx);
           const isSelected = sheetPostId === post.id;
-          const badgeClass = post.isSummit
-            ? 'bg-amber-400 text-slate-950 border-amber-200'
-            : post.isCampRecommended
-            ? 'bg-emerald-500 text-slate-950 border-emerald-200'
-            : idx === 0
-            ? 'bg-blue-500 text-white border-blue-200'
-            : 'bg-slate-900/95 text-white border-slate-300';
+          const badgeClass =
+            role === 'summit'
+              ? 'bg-amber-400 text-slate-950 border-amber-100 w-7 h-7'
+              : role === 'camp'
+              ? 'bg-emerald-500 text-slate-950 border-emerald-100 w-7 h-7'
+              : role === 'basecamp'
+              ? 'bg-blue-500 text-white border-blue-100 w-7 h-7'
+              : role === 'water'
+              ? 'bg-slate-900/95 text-sky-300 border-sky-300 w-6 h-6'
+              : 'bg-slate-900/95 text-white border-slate-300 w-6 h-6';
 
           return (
             <button
@@ -774,7 +866,7 @@ export const SlippyTileMap: React.FC<SlippyTileMapProps> = ({
                 e.stopPropagation();
                 const nextOpen = sheetPostId === post.id ? null : post.id;
                 setSheetPostId(nextOpen);
-                setSheetExpanded(false);
+                setSheetExpanded(Boolean(nextOpen && post.isCampRecommended));
                 onSelectPost(nextOpen ? post : null);
               }}
               style={{
@@ -782,22 +874,86 @@ export const SlippyTileMap: React.FC<SlippyTileMapProps> = ({
                 left: `${item.x}px`,
                 top: `${item.y}px`,
                 transform: 'translate(-50%, -50%)',
-                zIndex: isSelected ? 35 : post.isSummit ? 25 : 15,
+                zIndex: isSelected ? 36 : role === 'summit' || role === 'camp' ? 26 : 16,
               }}
-              title={`${post.name} (${post.elevationM} mdpl)`}
-              className={`pointer-events-auto flex items-center justify-center border font-semibold shadow-md touch-manipulation cursor-pointer ${
-                batterySaver ? '' : 'transition-transform'
-              } ${badgeClass} ${
-                isSlimBadgeMode && !isSelected
-                  ? 'w-6 h-6 rounded-full text-[10px]'
-                  : 'gap-1 px-1.5 py-0.5 rounded-md text-[10px]'
-              } ${isSelected ? 'ring-2 ring-amber-400' : ''}`}
+              title={`${post.name} (${post.elevationM} mdpl)${post.isCampRecommended ? ' · Camp Area Resmi' : ''}`}
+              className={`pointer-events-auto flex items-center justify-center rounded-full border-[1.75px] font-bold shadow-md touch-manipulation cursor-pointer ${
+                batterySaver ? '' : 'transition-transform hover:scale-110'
+              } ${badgeClass} ${isSelected ? 'ring-2 ring-amber-300 scale-110' : ''}`}
             >
-              <span className="font-mono leading-none">{post.isSummit ? '▲' : idx}</span>
-              {(!isSlimBadgeMode || isSelected) && (
-                <span className={zoom >= 15 ? 'max-w-[100px] truncate' : 'max-w-[66px] truncate'}>
-                  {post.name.split(' ')[0]}
+              {role === 'camp' ? (
+                <Tent className="w-3.5 h-3.5" aria-hidden="true" />
+              ) : role === 'basecamp' ? (
+                <span className="font-mono text-[9px] leading-none tracking-tighter">BC</span>
+              ) : (
+                <span className="font-mono text-[10px] leading-none">
+                  {role === 'summit' ? '▲' : idx}
                 </span>
+              )}
+            </button>
+          );
+        })}
+
+        {/* Collision-Free Readable Pos & Camp Area Labels Directly on the Track */}
+        {placedLabels.map((lbl) => {
+          const isSelected = sheetPostId === lbl.id;
+          const labelStyleClass = lbl.isCampArea
+            ? 'bg-emerald-950/92 text-emerald-50 border-emerald-400/90'
+            : lbl.role === 'summit'
+            ? 'bg-amber-950/92 text-amber-50 border-amber-400/90'
+            : lbl.role === 'basecamp'
+            ? 'bg-blue-950/92 text-blue-50 border-blue-400/85'
+            : lbl.hasWater
+            ? 'bg-slate-950/90 text-sky-100 border-sky-400/75'
+            : 'bg-slate-950/88 text-slate-100 border-white/25';
+
+          return (
+            <button
+              key={`lbl-${lbl.id}`}
+              type="button"
+              data-map-interactive="true"
+              data-testid={lbl.isCampArea ? `camp-track-label-${lbl.idx}` : `pos-track-label-${lbl.idx}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                const nextOpen = sheetPostId === lbl.id ? null : lbl.id;
+                setSheetPostId(nextOpen);
+                setSheetExpanded(Boolean(nextOpen && lbl.isCampArea));
+                onSelectPost(nextOpen ? lbl.post : null);
+              }}
+              style={{
+                position: 'absolute',
+                left: `${lbl.boxX}px`,
+                top: `${lbl.boxY}px`,
+                maxWidth: `${lbl.width}px`,
+                height: `${lbl.height}px`,
+                zIndex: isSelected ? 34 : lbl.isCampArea || lbl.role === 'summit' ? 24 : 18,
+              }}
+              title={`${lbl.post.name} (${lbl.elevationLabel})${lbl.post.campNote ? ` — ${lbl.post.campNote}` : ''}`}
+              className={`pointer-events-auto inline-flex items-center gap-1 px-1.5 rounded-md border text-[10px] leading-none font-semibold shadow-md backdrop-blur-xs whitespace-nowrap overflow-hidden touch-manipulation cursor-pointer ${labelStyleClass} ${
+                isSelected ? 'ring-2 ring-amber-300' : ''
+              }`}
+            >
+              {lbl.isCampArea && (
+                <span className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded bg-emerald-400 text-slate-950 text-[8.5px] font-extrabold tracking-wide shrink-0">
+                  <Tent className="w-2.5 h-2.5 shrink-0" />
+                  CAMP
+                </span>
+              )}
+              {lbl.role === 'summit' && (
+                <span className="text-amber-300 text-[9px] shrink-0">▲</span>
+              )}
+              <span className="truncate">{lbl.label}</span>
+              {(lbl.isCampArea || lbl.role === 'summit') && (
+                <span
+                  className={`font-mono text-[9px] tabular-nums shrink-0 ${
+                    lbl.isCampArea ? 'text-emerald-300' : 'text-amber-300'
+                  }`}
+                >
+                  {lbl.elevationLabel}
+                </span>
+              )}
+              {lbl.hasWater && !lbl.role.match(/basecamp|summit/) && (
+                <Droplets className="w-2.5 h-2.5 text-sky-300 shrink-0" aria-label="Ada sumber air" />
               )}
             </button>
           );
@@ -902,6 +1058,21 @@ export const SlippyTileMap: React.FC<SlippyTileMapProps> = ({
         >
           <Maximize2 className="w-4 h-4" />
         </button>
+        <button
+          type="button"
+          data-map-interactive="true"
+          onClick={() => setShowLabels((v) => !v)}
+          aria-pressed={showLabels}
+          aria-label={showLabels ? 'Sembunyikan label pos & camp' : 'Tampilkan label pos & camp'}
+          title={showLabels ? 'Label Pos & Camp aktif' : 'Tampilkan label Pos & Camp'}
+          className={`w-10 h-10 rounded-lg border shadow-md flex items-center justify-center touch-manipulation cursor-pointer ${
+            showLabels
+              ? 'bg-emerald-600 text-white border-emerald-300/70'
+              : 'bg-slate-950/88 text-slate-300 border-white/20 hover:bg-slate-900'
+          }`}
+        >
+          <Tag className="w-4 h-4" />
+        </button>
         {hikerCoords && (
           <button
             type="button"
@@ -920,12 +1091,12 @@ export const SlippyTileMap: React.FC<SlippyTileMapProps> = ({
         )}
       </div>
 
-      {/* Slim 1-Row Bottom Toast / Expandable Thin Bottom Sheet for Selected Pos */}
+      {/* Slim 1-Row Bottom Toast / Expandable Thin Bottom Sheet for Selected Pos & Camp Area */}
       {activeSheetPost && (
         <div
           data-map-interactive="true"
           data-testid="map-pos-bottom-sheet"
-          className="absolute bottom-2 left-2 right-2 z-30 rounded-xl bg-slate-950/94 text-white border border-white/15 backdrop-blur-md shadow-xl overflow-hidden"
+          className="absolute bottom-2 left-2 right-2 z-30 rounded-xl bg-slate-950/95 text-white border border-white/15 backdrop-blur-md shadow-xl overflow-hidden"
         >
           <div className="flex items-center justify-between gap-2 px-3 py-2">
             <button
@@ -944,11 +1115,24 @@ export const SlippyTileMap: React.FC<SlippyTileMapProps> = ({
                     : 'bg-slate-700 text-white'
                 }`}
               >
-                {activeSheetPost.isSummit ? '▲' : activeSheetPost.order}
+                {activeSheetPost.isSummit ? (
+                  '▲'
+                ) : activeSheetPost.isCampRecommended ? (
+                  <Tent className="w-3 h-3" />
+                ) : activeSheetPost.order === 0 ? (
+                  'BC'
+                ) : (
+                  activeSheetPost.order
+                )}
               </span>
               <span className="text-xs font-semibold text-white truncate">
                 {activeSheetPost.name}
               </span>
+              {activeSheetPost.isCampRecommended && (
+                <span className="px-1.5 py-0.5 rounded bg-emerald-500/25 border border-emerald-400/50 text-emerald-200 text-[9.5px] font-bold shrink-0">
+                  CAMP
+                </span>
+              )}
               <span className="text-[11px] font-mono text-emerald-300 tabular-nums shrink-0">
                 {activeSheetPost.elevationM.toLocaleString('id-ID')}m · {activeSheetPost.cumulativeKm} km
               </span>
@@ -981,23 +1165,52 @@ export const SlippyTileMap: React.FC<SlippyTileMapProps> = ({
             </div>
           </div>
           {sheetExpanded && (
-            <div className="px-3 pb-2.5 pt-1 border-t border-white/10 text-[11px] space-y-1">
-              <p className="text-slate-200 leading-relaxed">{activeSheetPost.terrainNote}</p>
-              {activeSheetPost.facilities.length > 0 && (
-                <p className="text-amber-300 font-medium">
-                  Fasilitas: {activeSheetPost.facilities.join(' · ')}
-                </p>
+            <div className="px-3 pb-2.5 pt-1.5 border-t border-white/10 text-[11px] space-y-1.5">
+              {(activeSheetPost.isCampRecommended || activeSheetPost.campNote) && (
+                <div className="px-2.5 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-400/35 text-emerald-100 leading-relaxed">
+                  <span className="font-bold text-emerald-300">Info Camp Area: </span>
+                  {activeSheetPost.campNote || activeSheetPost.terrainNote}
+                </div>
               )}
+              <p className="text-slate-200 leading-relaxed">{activeSheetPost.terrainNote}</p>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                {activeSheetPost.facilities.includes('Air') && (
+                  <span className="inline-flex items-center gap-1 text-sky-300 font-semibold">
+                    <Droplets className="w-3 h-3" /> Sumber Air Tersedia
+                  </span>
+                )}
+                {activeSheetPost.facilities.length > 0 && (
+                  <span className="text-amber-300 font-medium">
+                    Fasilitas: {activeSheetPost.facilities.join(' · ')}
+                  </span>
+                )}
+              </div>
             </div>
           )}
         </div>
       )}
 
-      {/* Compact Attribution Footer (hidden when bottom sheet is open so no overlap) */}
+      {/* Compact Legend & Attribution Footer (hidden when bottom sheet is open so no overlap) */}
       {!activeSheetPost && (
-        <div className="absolute bottom-1.5 right-2 z-20 px-1.5 py-0.5 rounded bg-slate-950/70 text-[9.5px] text-slate-200 pointer-events-none">
-          {mode === 'satellite' ? 'Esri World Imagery · OSM' : 'OpenTopoMap · OpenStreetMap'}
-        </div>
+        <>
+          <div className="absolute bottom-1.5 left-2 z-20 flex items-center gap-2 px-2 py-1 rounded-md bg-slate-950/82 border border-white/15 text-[9.5px] text-slate-100 pointer-events-none">
+            <span className="inline-flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full bg-blue-500 inline-block" /> BC
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full bg-emerald-400 inline-block" /> Camp
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full bg-amber-400 inline-block" /> Puncak
+            </span>
+            <span className="hidden sm:inline-flex items-center gap-1">
+              <Droplets className="w-2.5 h-2.5 text-sky-300" /> Air
+            </span>
+          </div>
+          <div className="absolute bottom-1.5 right-2 z-20 px-1.5 py-0.5 rounded bg-slate-950/70 text-[9.5px] text-slate-200 pointer-events-none">
+            {mode === 'satellite' ? 'Esri World Imagery · OSM' : 'OpenTopoMap · OpenStreetMap'}
+          </div>
+        </>
       )}
     </div>
   );

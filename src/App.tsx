@@ -28,6 +28,7 @@ import {
   TrackPoint,
 } from './types/hiking';
 import {
+  alignPostsToTrail,
   buildDefaultLogistics,
   calculateBearingDegrees,
   evaluateTrailPosition,
@@ -66,7 +67,7 @@ const STORAGE_KEYS = {
   mountainId: 'nusapuncak_mountain_v1',
   basecamps: 'nusapuncak_basecamps_v1',
   offlineMode: 'nusapuncak_offline_mode_v1',
-  offlinePacks: 'nusapuncak_offline_packs_v1',
+  offlinePacks: 'nusapuncak_offline_packs_v3',
   logistics: 'nusapuncak_logistics_v2',
   savedTracks: 'nusapuncak_tracks_v1',
   activeClimb: 'nusapuncak_active_climb_v1',
@@ -738,14 +739,14 @@ export default function App() {
         mountainTrails[k] = existing;
       }
       const resolvedBcMountain = resolveMountainBasecamp(mountain, bc.id);
-      const trailCoords =
-        existing && existing.coordinates.length >= 4
-          ? existing.coordinates
-          : resolvedBcMountain.posts.map((p) => p.coordinates);
+      const rawTrailCoords =
+        existing && existing.coordinates.length >= 4 ? existing.coordinates : null;
+      const syncedPosts = alignPostsToTrail(resolvedBcMountain.posts, rawTrailCoords);
+      const trailCoords = rawTrailCoords ?? syncedPosts.map((p) => p.coordinates);
       topoGeoJsonMap[k] = buildLocalTopoGeoJson({
         mountain: resolvedBcMountain,
         basecampId: bc.id,
-        alignedPosts: resolvedBcMountain.posts,
+        alignedPosts: syncedPosts,
         trailCoords,
         trailSource: existing?.source ?? 'direct-guide',
         trailDistanceKm: existing?.distanceKm ?? bc.totalDistanceRoundTripKm / 2,
@@ -776,7 +777,7 @@ export default function App() {
           const freshGeoJson = buildLocalTopoGeoJson({
             mountain,
             basecampId: currentBcId,
-            alignedPosts: mountain.posts,
+            alignedPosts: alignPostsToTrail(mountain.posts, resolved.coordinates),
             trailCoords: resolved.coordinates,
             trailSource: resolved.source,
             trailDistanceKm: resolved.distanceKm,

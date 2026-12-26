@@ -1,5 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, Compass, LocateFixed, Minus, Plus, RotateCcw, X } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronUp,
+  Compass,
+  Droplets,
+  LocateFixed,
+  Minus,
+  Plus,
+  RotateCcw,
+  Tag,
+  Tent,
+  X,
+} from 'lucide-react';
 import {
   Coordinates,
   GeoJsonContourFeature,
@@ -14,6 +26,7 @@ import {
   buildRealisticTrailPath,
   TrailPositionStatus,
 } from '../utils/hikingMath';
+import { computeCollisionFreeLabels, getPostMapRole } from '../utils/mapLabels';
 import { buildLocalTopoGeoJson } from '../utils/offlineGeoJson';
 
 interface OfflineTopoMapProps {
@@ -60,6 +73,7 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
   const [dragging, setDragging] = useState(false);
   const [sheetPostId, setSheetPostId] = useState<string | null>(selectedPostId);
   const [sheetExpanded, setSheetExpanded] = useState(false);
+  const [showLabels, setShowLabels] = useState(true);
 
   const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const dragOriginRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -239,6 +253,10 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
   useEffect(() => {
     if (selectedPostId && alignedPosts.some((p) => p.id === selectedPostId)) {
       setSheetPostId(selectedPostId);
+      const matched = alignedPosts.find((p) => p.id === selectedPostId);
+      if (matched?.isCampRecommended) {
+        setSheetExpanded(true);
+      }
     }
   }, [selectedPostId, alignedPosts]);
 
@@ -354,7 +372,29 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
   const activeSheetPost = sheetPostId
     ? alignedPosts.find((p) => p.id === sheetPostId) ?? null
     : null;
-  const showFullPostLabels = zoom >= 1.45;
+
+  // Collision-free readable labels in SVG space so Basecamp, Camp Areas, Summit & Pos are visible even at 1x zoom
+  const placedSvgLabels = useMemo(() => {
+    if (!showLabels) return [];
+    const inputs = alignedPosts.map((post, idx) => {
+      const { x, y } = projection.toXY(post.coordinates);
+      return {
+        id: post.id,
+        post,
+        idx,
+        x,
+        y,
+        isSelected: post.id === sheetPostId,
+      };
+    });
+    return computeCollisionFreeLabels(inputs, width, height, {
+      marginTop: 58,
+      marginBottom: 60,
+      marginX: 14,
+      marginRight: 72,
+      compact: compact,
+    });
+  }, [showLabels, alignedPosts, projection, sheetPostId, width, height, compact]);
 
   return (
     <div
@@ -522,27 +562,61 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
             </g>
           )}
 
-          {/* Hiking Posts (Slim Badges on Zoom-Out, Full Labels on Zoom-In) */}
+          {/* Subtle Leader Lines Connecting Offline Track Labels to Markers */}
+          {placedSvgLabels.map((lbl) => {
+            const anchorX =
+              lbl.anchor === 'right'
+                ? lbl.boxX
+                : lbl.anchor === 'left'
+                ? lbl.boxX + lbl.width
+                : lbl.boxX + lbl.width / 2;
+            const anchorY =
+              lbl.anchor === 'bottom'
+                ? lbl.boxY
+                : lbl.anchor === 'top'
+                ? lbl.boxY + lbl.height
+                : lbl.boxY + lbl.height / 2;
+            return (
+              <line
+                key={`svg-leader-${lbl.id}`}
+                x1={lbl.x}
+                y1={lbl.y}
+                x2={anchorX}
+                y2={anchorY}
+                stroke={
+                  lbl.isCampArea
+                    ? '#10B981'
+                    : lbl.role === 'summit'
+                    ? '#F59E0B'
+                    : isDark
+                    ? 'rgba(148,163,184,0.6)'
+                    : 'rgba(51,65,85,0.5)'
+                }
+                strokeWidth={1.2 * invStrokeScale}
+                strokeDasharray={`${3 * invStrokeScale} ${2.5 * invStrokeScale}`}
+              />
+            );
+          })}
+
+          {/* Hiking Posts & Camp Area Markers */}
           {alignedPosts.map((post, idx) => {
             const { x, y } = projection.toXY(post.coordinates);
             const isSelected = post.id === sheetPostId;
-            const fillCol = post.isSummit
-              ? '#F59E0B'
-              : post.isCampRecommended
-              ? '#10B981'
-              : idx === 0
-              ? '#3B82F6'
-              : isDark
-              ? '#1E293B'
-              : '#FFFFFF';
-
-            const showCallout =
-              showFullPostLabels || isSelected || idx === 0 || Boolean(post.isSummit);
-            const placeLeft = x > width * 0.66;
-            const shortName =
-              post.name.length > 18 ? `${post.name.slice(0, 17)}…` : post.name;
-            const boxWidth = Math.min(156, Math.max(82, shortName.length * 6.2 + 12));
-            const labelOffsetX = placeLeft ? -(boxWidth + 10) : 12;
+            const role = getPostMapRole(post, idx);
+            const fillCol =
+              role === 'summit'
+                ? '#F59E0B'
+                : role === 'camp'
+                ? '#10B981'
+                : role === 'basecamp'
+                ? '#3B82F6'
+                : role === 'water'
+                ? isDark
+                  ? '#0C4A6E'
+                  : '#E0F2FE'
+                : isDark
+                ? '#1E293B'
+                : '#FFFFFF';
 
             return (
               <g
@@ -551,73 +625,165 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
                 onClick={() => {
                   const nextOpen = sheetPostId === post.id ? null : post.id;
                   setSheetPostId(nextOpen);
-                  setSheetExpanded(false);
+                  setSheetExpanded(Boolean(nextOpen && post.isCampRecommended));
                   onSelectPost(nextOpen ? post : null);
                 }}
                 className="cursor-pointer"
                 transform={`translate(${x}, ${y}) scale(${invMarkerScale})`}
               >
                 {isSelected && (
-                  <circle cx={0} cy={0} r="15" fill="#10B981" fillOpacity="0.24" />
+                  <circle cx={0} cy={0} r="15" fill="#10B981" fillOpacity="0.26" />
                 )}
                 <circle
                   cx={0}
                   cy={0}
-                  r={post.isSummit ? 9 : 7.5}
+                  r={role === 'summit' || role === 'camp' || role === 'basecamp' ? 9.5 : 7.5}
                   fill={fillCol}
-                  stroke={isSelected ? '#F59E0B' : isDark ? '#F8FAFC' : '#0F172A'}
+                  stroke={
+                    isSelected
+                      ? '#F59E0B'
+                      : role === 'water'
+                      ? '#38BDF8'
+                      : isDark
+                      ? '#F8FAFC'
+                      : '#0F172A'
+                  }
                   strokeWidth={isSelected ? '2.5' : '1.8'}
+                />
+                {role === 'camp' ? (
+                  <path
+                    d="M -4.2 3.2 L 0 -4.2 L 4.2 3.2 Z M 0 -0.5 L -1.5 3.2 L 1.5 3.2 Z"
+                    fill="#06281E"
+                    className="pointer-events-none"
+                  />
+                ) : (
+                  <text
+                    x={0}
+                    y={3.3}
+                    textAnchor="middle"
+                    className={`${role === 'basecamp' ? 'text-[8px]' : 'text-[9px]'} font-mono font-bold pointer-events-none`}
+                    fill={
+                      role === 'summit'
+                        ? '#0B0F14'
+                        : role === 'basecamp'
+                        ? '#FFFFFF'
+                        : role === 'water'
+                        ? isDark
+                          ? '#7DD3FC'
+                          : '#0369A1'
+                        : isDark
+                        ? '#F8FAFC'
+                        : '#0F172A'
+                    }
+                  >
+                    {role === 'summit' ? '▲' : role === 'basecamp' ? 'BC' : idx}
+                  </text>
+                )}
+              </g>
+            );
+          })}
+
+          {/* Collision-Free Readable Pos & Camp Area Labels on Offline Topo Map */}
+          {placedSvgLabels.map((lbl) => {
+            const isSelected = lbl.id === sheetPostId;
+            const bgFill = lbl.isCampArea
+              ? isDark
+                ? 'rgba(6, 78, 59, 0.95)'
+                : 'rgba(236, 253, 245, 0.96)'
+              : lbl.role === 'summit'
+              ? isDark
+                ? 'rgba(120, 53, 15, 0.95)'
+                : 'rgba(254, 243, 199, 0.96)'
+              : lbl.role === 'basecamp'
+              ? isDark
+                ? 'rgba(30, 58, 138, 0.94)'
+                : 'rgba(239, 246, 255, 0.96)'
+              : isDark
+              ? 'rgba(11, 15, 20, 0.92)'
+              : 'rgba(255, 255, 255, 0.95)';
+
+            const borderCol = isSelected
+              ? '#F59E0B'
+              : lbl.isCampArea
+              ? '#10B981'
+              : lbl.role === 'summit'
+              ? '#F59E0B'
+              : lbl.role === 'basecamp'
+              ? '#3B82F6'
+              : lbl.hasWater
+              ? '#38BDF8'
+              : isDark
+              ? 'rgba(71, 85, 105, 0.9)'
+              : 'rgba(148, 163, 184, 0.9)';
+
+            const textCol = lbl.isCampArea
+              ? isDark
+                ? '#ECFDF5'
+                : '#064E3B'
+              : lbl.role === 'summit'
+              ? isDark
+                ? '#FEF3C7'
+                : '#78350F'
+              : lbl.role === 'basecamp'
+              ? isDark
+                ? '#DBEAFE'
+                : '#1E3A8A'
+              : isDark
+              ? '#F1F5F9'
+              : '#0F172A';
+
+            const rawText = lbl.isCampArea
+              ? `CAMP · ${lbl.label} (${lbl.elevationLabel})`
+              : lbl.role === 'summit'
+              ? `▲ ${lbl.label} (${lbl.elevationLabel})`
+              : lbl.hasWater
+              ? `${lbl.label} · Air`
+              : lbl.label;
+
+            const maxChars = Math.max(12, Math.floor((lbl.width - 12) / 5.7));
+            const displayText =
+              rawText.length > maxChars ? `${rawText.slice(0, maxChars - 1).trim()}…` : rawText;
+
+            const boxW = lbl.width;
+            const boxH = lbl.height;
+            const centerX = lbl.boxX + lbl.width / 2;
+            const centerY = lbl.boxY + lbl.height / 2;
+
+            return (
+              <g
+                key={`svg-label-${lbl.id}`}
+                data-post-node="true"
+                data-testid={
+                  lbl.isCampArea ? `offline-camp-label-${lbl.idx}` : `offline-pos-label-${lbl.idx}`
+                }
+                onClick={() => {
+                  const nextOpen = sheetPostId === lbl.id ? null : lbl.id;
+                  setSheetPostId(nextOpen);
+                  setSheetExpanded(Boolean(nextOpen && lbl.isCampArea));
+                  onSelectPost(nextOpen ? lbl.post : null);
+                }}
+                className="cursor-pointer"
+                transform={`translate(${centerX}, ${centerY}) scale(${invMarkerScale})`}
+              >
+                <rect
+                  x={-boxW / 2}
+                  y={-boxH / 2}
+                  width={boxW}
+                  height={boxH}
+                  rx="5"
+                  fill={bgFill}
+                  stroke={borderCol}
+                  strokeWidth={isSelected || lbl.isCampArea ? '1.5' : '1'}
                 />
                 <text
                   x={0}
                   y={3.5}
                   textAnchor="middle"
-                  className="text-[9px] font-mono font-bold pointer-events-none"
-                  fill={
-                    post.isSummit || post.isCampRecommended || idx === 0
-                      ? '#0B0F14'
-                      : isDark
-                      ? '#F8FAFC'
-                      : '#0F172A'
-                  }
+                  className="text-[10px] font-semibold"
+                  fill={textCol}
                 >
-                  {post.isSummit ? '▲' : idx}
+                  {displayText}
                 </text>
-
-                {showCallout && (
-                  <g
-                    transform={
-                      isSelected && idx !== 0 && !post.isSummit
-                        ? `translate(${Math.round(-boxWidth / 2)}, -24)`
-                        : `translate(${labelOffsetX}, -5)`
-                    }
-                  >
-                    <rect
-                      x="-4"
-                      y="-10"
-                      width={boxWidth}
-                      height="22"
-                      rx="5"
-                      fill={isDark ? 'rgba(11, 15, 20, 0.92)' : 'rgba(255, 255, 255, 0.95)'}
-                      stroke={
-                        isSelected
-                          ? '#F59E0B'
-                          : isDark
-                          ? 'rgba(51,65,85,0.9)'
-                          : 'rgba(203,213,225,1)'
-                      }
-                      strokeWidth="1"
-                    />
-                    <text
-                      x="3"
-                      y="3"
-                      className="text-[10px] font-semibold"
-                      fill={isDark ? '#F1F5F9' : '#0F172A'}
-                    >
-                      {shortName}
-                    </text>
-                  </g>
-                )}
               </g>
             );
           })}
@@ -792,6 +958,22 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
         </button>
         <button
           type="button"
+          onClick={() => setShowLabels((v) => !v)}
+          aria-pressed={showLabels}
+          aria-label={showLabels ? 'Sembunyikan label pos & camp' : 'Tampilkan label pos & camp'}
+          title={showLabels ? 'Label Pos & Camp aktif' : 'Tampilkan label Pos & Camp'}
+          className={`${
+            compact ? 'w-9 h-9 sm:w-10 sm:h-10' : 'w-10 h-10'
+          } rounded-lg border flex items-center justify-center touch-manipulation cursor-pointer ${
+            showLabels
+              ? 'bg-emerald-600 text-white border-emerald-500 shadow-sm'
+              : 'bg-white/92 dark:bg-[#0B0F14]/92 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+          }`}
+        >
+          <Tag className="w-4 h-4" />
+        </button>
+        <button
+          type="button"
           onClick={resetView}
           aria-label="Reset tampilan peta topografi"
           className={`${
@@ -802,11 +984,11 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
         </button>
       </div>
 
-      {/* Slim 1-Row Bottom Toast / Expandable Bottom Sheet when a Pos is Selected */}
+      {/* Slim 1-Row Bottom Toast / Expandable Bottom Sheet when a Pos or Camp Area is Selected */}
       {activeSheetPost ? (
         <div
           data-testid="offline-pos-bottom-sheet"
-          className="absolute bottom-2 left-2 right-2 z-20 rounded-xl bg-slate-950/94 text-white border border-white/15 backdrop-blur-md shadow-xl overflow-hidden"
+          className="absolute bottom-2 left-2 right-2 z-20 rounded-xl bg-slate-950/95 text-white border border-white/15 backdrop-blur-md shadow-xl overflow-hidden"
         >
           <div className="flex items-center justify-between gap-2 px-3 py-2">
             <button
@@ -825,11 +1007,24 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
                     : 'bg-slate-700 text-white'
                 }`}
               >
-                {activeSheetPost.isSummit ? '▲' : activeSheetPost.order}
+                {activeSheetPost.isSummit ? (
+                  '▲'
+                ) : activeSheetPost.isCampRecommended ? (
+                  <Tent className="w-3 h-3" />
+                ) : activeSheetPost.order === 0 ? (
+                  'BC'
+                ) : (
+                  activeSheetPost.order
+                )}
               </span>
               <span className="text-xs font-semibold text-white truncate">
                 {activeSheetPost.name}
               </span>
+              {activeSheetPost.isCampRecommended && (
+                <span className="px-1.5 py-0.5 rounded bg-emerald-500/25 border border-emerald-400/50 text-emerald-200 text-[9.5px] font-bold shrink-0">
+                  CAMP
+                </span>
+              )}
               <span className="text-[11px] font-mono text-emerald-300 tabular-nums shrink-0">
                 {activeSheetPost.elevationM.toLocaleString('id-ID')}m · {activeSheetPost.cumulativeKm} km
               </span>
@@ -862,13 +1057,26 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
             </div>
           </div>
           {sheetExpanded && (
-            <div className="px-3 pb-2.5 pt-1 border-t border-white/10 text-[11px] space-y-1">
-              <p className="text-slate-200 leading-relaxed">{activeSheetPost.terrainNote}</p>
-              {activeSheetPost.facilities.length > 0 && (
-                <p className="text-amber-300 font-medium">
-                  Fasilitas: {activeSheetPost.facilities.join(' · ')}
-                </p>
+            <div className="px-3 pb-2.5 pt-1.5 border-t border-white/10 text-[11px] space-y-1.5">
+              {(activeSheetPost.isCampRecommended || activeSheetPost.campNote) && (
+                <div className="px-2.5 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-400/35 text-emerald-100 leading-relaxed">
+                  <span className="font-bold text-emerald-300">Info Camp Area: </span>
+                  {activeSheetPost.campNote || activeSheetPost.terrainNote}
+                </div>
               )}
+              <p className="text-slate-200 leading-relaxed">{activeSheetPost.terrainNote}</p>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                {activeSheetPost.facilities.includes('Air') && (
+                  <span className="inline-flex items-center gap-1 text-sky-300 font-semibold">
+                    <Droplets className="w-3 h-3" /> Sumber Air Tersedia
+                  </span>
+                )}
+                {activeSheetPost.facilities.length > 0 && (
+                  <span className="text-amber-300 font-medium">
+                    Fasilitas: {activeSheetPost.facilities.join(' · ')}
+                  </span>
+                )}
+              </div>
             </div>
           )}
         </div>
@@ -878,11 +1086,14 @@ export const OfflineTopoMap: React.FC<OfflineTopoMapProps> = ({
             <span className="inline-flex items-center gap-1">
               <span className="w-2 h-2 rounded-full bg-blue-500 inline-block" /> Basecamp
             </span>
-            <span className="inline-flex items-center gap-1">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block" /> Jalur/Camp
+            <span className="inline-flex items-center gap-1 font-medium text-emerald-700 dark:text-emerald-400">
+              <Tent className="w-3 h-3" /> Camp Area
             </span>
             <span className="inline-flex items-center gap-1">
               <span className="w-2 h-2 rounded-full bg-amber-400 inline-block" /> Puncak
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <Droplets className="w-3 h-3 text-sky-500" /> Air
             </span>
             <span className="inline-flex items-center gap-1">
               <span className="w-2 h-2 rounded-full bg-cyan-400 inline-block" /> {hasCustomGpx ? 'Jalur GPX' : 'Jejak GPS'}

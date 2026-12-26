@@ -1,6 +1,6 @@
 import { MountainInfo, OfflinePackRecord, ResolvedTrailRoute } from '../types/hiking';
 
-const TRAIL_CACHE_STORAGE_KEY = 'mountblanc_osm_trails_v3';
+const TRAIL_CACHE_STORAGE_KEY = 'mountblanc_osm_trails_v5';
 const memoryTrailCache = new Map<string, ResolvedTrailRoute>();
 
 export function buildTrailRouteKey(mountainId: string, basecampId: string): string {
@@ -97,12 +97,18 @@ export async function fetchOfficialTrailRoute(
   const expectedOneWayKm = Number((mountain.totalDistanceRoundTripKm / 2).toFixed(2));
 
   try {
+    const waypointsParam = mountain.posts
+      .slice(0, 20)
+      .map((p) => `${p.coordinates.lat.toFixed(5)},${p.coordinates.lng.toFixed(5)}`)
+      .join(';');
+
     const params = new URLSearchParams({
       startLat: String(start.lat),
       startLng: String(start.lng),
       endLat: String(end.lat),
       endLng: String(end.lng),
       expectedKm: String(expectedOneWayKm),
+      waypoints: waypointsParam,
     });
     if (midPost) {
       params.set('midLat', String(midPost.lat));
