@@ -124,15 +124,15 @@ export const LogisticsView: React.FC<LogisticsViewProps> = ({
           </p>
         </div>
 
-        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 sm:gap-3">
-          <div className="flex items-center justify-between sm:justify-start gap-1.5 px-2.5 py-1 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A22]">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 sm:gap-2.5">
+          <div className="flex items-center justify-between sm:justify-start gap-1.5 px-2.5 py-1 rounded-xl border border-slate-200/90 dark:border-white/[0.08] bg-white dark:bg-[#111821]">
             <span className="text-xs text-slate-500 dark:text-slate-400">Tim:</span>
             <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={() => onChangeHikersCount(Math.max(1, hikersCount - 1))}
                 aria-label="Kurangi jumlah pendaki"
-                className="w-9 h-9 sm:w-8 sm:h-8 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-700 dark:text-slate-200"
+                className="w-9 h-9 sm:w-8 sm:h-8 rounded-lg hover:bg-slate-100 dark:hover:bg-white/[0.06] flex items-center justify-center text-slate-700 dark:text-slate-200 transition-all duration-150 active:scale-90 cursor-pointer"
               >
                 <Minus className="w-3.5 h-3.5" />
               </button>
@@ -143,21 +143,21 @@ export const LogisticsView: React.FC<LogisticsViewProps> = ({
                 type="button"
                 onClick={() => onChangeHikersCount(Math.min(10, hikersCount + 1))}
                 aria-label="Tambah jumlah pendaki"
-                className="w-9 h-9 sm:w-8 sm:h-8 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-700 dark:text-slate-200"
+                className="w-9 h-9 sm:w-8 sm:h-8 rounded-lg hover:bg-slate-100 dark:hover:bg-white/[0.06] flex items-center justify-center text-slate-700 dark:text-slate-200 transition-all duration-150 active:scale-90 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
               </button>
             </div>
           </div>
 
-          <div className="flex items-center justify-between sm:justify-start gap-1.5 px-2.5 py-1 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A22]">
+          <div className="flex items-center justify-between sm:justify-start gap-1.5 px-2.5 py-1 rounded-xl border border-slate-200/90 dark:border-white/[0.08] bg-white dark:bg-[#111821]">
             <span className="text-xs text-slate-500 dark:text-slate-400">Durasi:</span>
             <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={() => onChangeDurationDays(Math.max(1, durationDays - 1))}
                 aria-label="Kurangi durasi hari"
-                className="w-9 h-9 sm:w-8 sm:h-8 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-700 dark:text-slate-200"
+                className="w-9 h-9 sm:w-8 sm:h-8 rounded-lg hover:bg-slate-100 dark:hover:bg-white/[0.06] flex items-center justify-center text-slate-700 dark:text-slate-200 transition-all duration-150 active:scale-90 cursor-pointer"
               >
                 <Minus className="w-3.5 h-3.5" />
               </button>
@@ -168,7 +168,7 @@ export const LogisticsView: React.FC<LogisticsViewProps> = ({
                 type="button"
                 onClick={() => onChangeDurationDays(Math.min(5, durationDays + 1))}
                 aria-label="Tambah durasi hari"
-                className="w-9 h-9 sm:w-8 sm:h-8 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-700 dark:text-slate-200"
+                className="w-9 h-9 sm:w-8 sm:h-8 rounded-lg hover:bg-slate-100 dark:hover:bg-white/[0.06] flex items-center justify-center text-slate-700 dark:text-slate-200 transition-all duration-150 active:scale-90 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
               </button>
@@ -178,7 +178,7 @@ export const LogisticsView: React.FC<LogisticsViewProps> = ({
           <button
             type="button"
             onClick={onResetPreset}
-            className="col-span-2 sm:col-span-1 min-h-[42px] sm:min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+            className="col-span-2 sm:col-span-1 min-h-[42px] sm:min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-200/90 dark:border-white/[0.1] bg-white dark:bg-[#111821] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/[0.05] inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-all duration-150 active:scale-[0.98] cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             Reset Preset
@@ -188,7 +188,7 @@ export const LogisticsView: React.FC<LogisticsViewProps> = ({
 
       {/* 2x2 Mobile / 4-Column Desktop Summary Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A22] p-3.5 sm:p-5">
+        <div className="rounded-2xl border border-slate-200/90 dark:border-white/[0.08] bg-white dark:bg-[#111821] p-3.5 sm:p-5">
           <div className="flex items-center justify-between text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 gap-1">
             <span className="truncate">Beban / Orang</span>
             <Backpack className="w-4 h-4 text-emerald-500 shrink-0" />
@@ -207,7 +207,7 @@ export const LogisticsView: React.FC<LogisticsViewProps> = ({
           </p>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A22] p-3.5 sm:p-5">
+        <div className="rounded-2xl border border-slate-200/90 dark:border-white/[0.08] bg-white dark:bg-[#111821] p-3.5 sm:p-5">
           <div className="flex items-center justify-between text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 gap-1">
             <span className="truncate">Progres Kemas</span>
             <span className="font-mono font-semibold text-slate-700 dark:text-slate-200 tabular-nums shrink-0">
@@ -217,9 +217,9 @@ export const LogisticsView: React.FC<LogisticsViewProps> = ({
           <p className="text-xl sm:text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-1.5 sm:mt-2">
             {summary.packedCount} / {summary.totalCount}
           </p>
-          <div className="w-full h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 mt-2 overflow-hidden">
+          <div className="w-full h-1.5 rounded-full bg-slate-200 dark:bg-white/[0.08] mt-2 overflow-hidden">
             <div
-              className="h-full bg-emerald-500 transition-all"
+              className="h-full bg-emerald-500 transition-all duration-300"
               style={{ width: `${progressPct}%` }}
             />
           </div>
@@ -230,7 +230,7 @@ export const LogisticsView: React.FC<LogisticsViewProps> = ({
           </p>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A22] p-3.5 sm:p-5">
+        <div className="rounded-2xl border border-slate-200/90 dark:border-white/[0.08] bg-white dark:bg-[#111821] p-3.5 sm:p-5">
           <div className="flex items-center justify-between text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 gap-1">
             <span className="truncate">Target Air Tim</span>
             <Droplets className="w-4 h-4 text-sky-500 shrink-0" />
@@ -243,7 +243,7 @@ export const LogisticsView: React.FC<LogisticsViewProps> = ({
           </p>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A22] p-3.5 sm:p-5">
+        <div className="rounded-2xl border border-slate-200/90 dark:border-white/[0.08] bg-white dark:bg-[#111821] p-3.5 sm:p-5">
           <div className="flex items-center justify-between text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 gap-1">
             <span className="truncate">Energi Harian</span>
             <Flame className="w-4 h-4 text-amber-500 shrink-0" />
@@ -258,19 +258,19 @@ export const LogisticsView: React.FC<LogisticsViewProps> = ({
       </div>
 
       {/* Main Split: Checklist + Add Item Form */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Left 8 Cols: Filterable Packing Checklist */}
-        <section className="lg:col-span-8 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A22] p-5 space-y-4">
+        <section className="lg:col-span-8 rounded-2xl border border-slate-200/90 dark:border-white/[0.08] bg-white dark:bg-[#111821] p-5 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 overflow-x-auto">
+            <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-100/90 dark:bg-[#0B0F14] border border-slate-200/80 dark:border-white/[0.07] overflow-x-auto no-scrollbar">
               {CATEGORIES.map((cat) => (
                 <button
                   key={cat}
                   type="button"
                   onClick={() => setActiveCategory(cat)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all duration-150 cursor-pointer ${
                     activeCategory === cat
-                      ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
+                      ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs font-semibold'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
@@ -295,7 +295,7 @@ export const LogisticsView: React.FC<LogisticsViewProps> = ({
               Tidak ada item pada kategori filter ini.
             </div>
           ) : (
-            <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+            <div className="divide-y divide-slate-100 dark:divide-white/[0.06]">
               {visibleItems.map((item) => {
                 const totalGrams = item.weightGrams * item.quantity;
                 return (
@@ -312,7 +312,7 @@ export const LogisticsView: React.FC<LogisticsViewProps> = ({
                       />
                       <div className="min-w-0">
                         <p
-                          className={`text-sm font-semibold ${
+                          className={`text-sm font-semibold transition-all duration-150 ${
                             item.packed
                               ? 'line-through text-slate-400 dark:text-slate-500'
                               : 'text-slate-900 dark:text-slate-100'
@@ -333,7 +333,7 @@ export const LogisticsView: React.FC<LogisticsViewProps> = ({
                           type="button"
                           onClick={() => onUpdateQuantity(item.id, -1)}
                           aria-label={`Kurangi jumlah ${item.name}`}
-                          className="w-9 h-9 sm:w-8 sm:h-8 rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                          className="w-9 h-9 sm:w-8 sm:h-8 rounded-lg border border-slate-200/90 dark:border-white/[0.1] flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-all duration-150 active:scale-90 cursor-pointer"
                         >
                           <Minus className="w-3.5 h-3.5" />
                         </button>
@@ -344,7 +344,7 @@ export const LogisticsView: React.FC<LogisticsViewProps> = ({
                           type="button"
                           onClick={() => onUpdateQuantity(item.id, 1)}
                           aria-label={`Tambah jumlah ${item.name}`}
-                          className="w-9 h-9 sm:w-8 sm:h-8 rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                          className="w-9 h-9 sm:w-8 sm:h-8 rounded-lg border border-slate-200/90 dark:border-white/[0.1] flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-all duration-150 active:scale-90 cursor-pointer"
                         >
                           <Plus className="w-3.5 h-3.5" />
                         </button>
@@ -360,7 +360,7 @@ export const LogisticsView: React.FC<LogisticsViewProps> = ({
                         type="button"
                         onClick={() => onDeleteItem(item.id)}
                         aria-label={`Hapus ${item.name}`}
-                        className="w-9 h-9 sm:w-8 sm:h-8 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-500/10 flex items-center justify-center transition-colors"
+                        className="w-9 h-9 sm:w-8 sm:h-8 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-500/10 flex items-center justify-center transition-colors cursor-pointer"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -373,7 +373,7 @@ export const LogisticsView: React.FC<LogisticsViewProps> = ({
         </section>
 
         {/* Right 4 Cols: Add Custom Logistics Form */}
-        <section className="lg:col-span-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A22] p-5">
+        <section className="lg:col-span-4 rounded-2xl border border-slate-200/90 dark:border-white/[0.08] bg-white dark:bg-[#111821] p-5">
           <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
             Tambah Logistik / Perlengkapan
           </h2>

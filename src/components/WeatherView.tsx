@@ -81,7 +81,7 @@ export const WeatherView: React.FC<WeatherViewProps> = ({
             type="button"
             onClick={onRefresh}
             disabled={loading}
-            className="w-full sm:w-auto min-h-[44px] sm:min-h-[40px] px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131A22] text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center justify-center gap-2 whitespace-nowrap transition-colors disabled:opacity-50"
+            className="w-full sm:w-auto min-h-[44px] sm:min-h-[40px] px-4 py-2 rounded-xl border border-slate-200/90 dark:border-white/[0.1] bg-white dark:bg-[#111821] text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/[0.05] inline-flex items-center justify-center gap-2 whitespace-nowrap transition-all duration-150 active:scale-[0.98] disabled:opacity-50 cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             Perbarui Cuaca
@@ -111,16 +111,16 @@ export const WeatherView: React.FC<WeatherViewProps> = ({
       ) : weather ? (
         <>
           {/* Primary Summit vs Basecamp Split */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-stretch">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-stretch">
             {/* Summit Conditions */}
-            <section className="lg:col-span-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A22] p-4 sm:p-6 flex flex-col justify-between gap-5 sm:gap-6">
+            <section className="lg:col-span-6 rounded-2xl border border-slate-200/90 dark:border-white/[0.08] bg-white dark:bg-[#111821] p-5 sm:p-6 flex flex-col justify-between gap-5 sm:gap-6">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <p className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
+                  <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
                     {mountain.peakName} · {mountain.elevationM.toLocaleString('id-ID')} mdpl
                   </p>
                   <div className="flex items-baseline gap-2.5 sm:gap-3 mt-2">
-                    <span className="text-4xl sm:text-5xl font-bold font-mono tabular-nums text-slate-900 dark:text-white">
+                    <span className="text-4xl sm:text-5xl font-bold font-mono tabular-nums tracking-tight text-slate-900 dark:text-white">
                       {weather.summitTempC}°C
                     </span>
                     <span className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
@@ -131,10 +131,10 @@ export const WeatherView: React.FC<WeatherViewProps> = ({
                     {weather.conditionText} · Tutupan awan {weather.cloudCoverPercent}%
                   </p>
                 </div>
-                <WeatherConditionIcon code={weather.conditionCode} className="w-10 h-10 sm:w-12 sm:h-12 shrink-0" />
+                <WeatherConditionIcon code={weather.conditionCode} className="w-11 h-11 sm:w-12 sm:h-12 shrink-0" />
               </div>
 
-              <div className="grid grid-cols-3 gap-3 sm:gap-4 pt-4 sm:pt-5 border-t border-slate-100 dark:border-slate-800">
+              <div className="grid grid-cols-3 gap-3 sm:gap-4 pt-4 sm:pt-5 border-t border-slate-100 dark:border-white/[0.07]">
                 <div>
                   <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">Hipotermia</p>
                   <p
@@ -165,7 +165,7 @@ export const WeatherView: React.FC<WeatherViewProps> = ({
                 </div>
               </div>
 
-              <div className="rounded-xl bg-slate-50 dark:bg-[#0D131A] border border-slate-100 dark:border-slate-800 p-3.5 sm:p-4 text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
+              <div className="rounded-xl bg-slate-50/90 dark:bg-white/[0.03] border border-slate-200/70 dark:border-white/[0.06] p-3.5 sm:p-4 text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
                 <span className="font-semibold text-slate-900 dark:text-slate-100">
                   Rekomendasi Summit Attack:{' '}
                 </span>
@@ -173,79 +173,82 @@ export const WeatherView: React.FC<WeatherViewProps> = ({
               </div>
             </section>
 
-            {/* Detailed Alpine Atmospheric Metrics */}
-            <section className="lg:col-span-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A22] p-4 sm:p-6 grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4">
-              <div className="p-4 rounded-xl bg-slate-50 dark:bg-[#0D131A] border border-slate-100 dark:border-slate-800/80 flex flex-col justify-between">
+            {/* Detailed Alpine Atmospheric Metrics — Flattened Single-Elevation Hairline Bento Grid */}
+            <section
+              aria-label="Metrik atmosfer puncak"
+              className="lg:col-span-6 rounded-2xl border border-slate-200/90 dark:border-white/[0.08] bg-slate-200/70 dark:bg-white/[0.07] overflow-hidden grid grid-cols-2 sm:grid-cols-3 gap-px"
+            >
+              <div className="p-4 sm:p-5 bg-white dark:bg-[#111821] flex flex-col justify-between">
                 <Wind className="w-4 h-4 text-sky-500" />
                 <div className="mt-4">
                   <p className="text-xs text-slate-500 dark:text-slate-400">Kecepatan Angin</p>
                   <p className="text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100 mt-0.5">
-                    {weather.windSpeedKmh} <span className="text-xs font-normal">km/j</span>
+                    {weather.windSpeedKmh} <span className="text-xs font-normal text-slate-500">km/j</span>
                   </p>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums mt-0.5">
                     Hembusan {weather.windGustKmh} km/j
                   </p>
                 </div>
               </div>
 
-              <div className="p-4 rounded-xl bg-slate-50 dark:bg-[#0D131A] border border-slate-100 dark:border-slate-800/80 flex flex-col justify-between">
+              <div className="p-4 sm:p-5 bg-white dark:bg-[#111821] flex flex-col justify-between">
                 <Compass className="w-4 h-4 text-emerald-500" />
                 <div className="mt-4">
                   <p className="text-xs text-slate-500 dark:text-slate-400">Arah Angin</p>
                   <p className="text-xl font-bold text-slate-900 dark:text-slate-100 mt-0.5">
                     {weather.windDirection}
                   </p>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                     Punggungan atas
                   </p>
                 </div>
               </div>
 
-              <div className="p-4 rounded-xl bg-slate-50 dark:bg-[#0D131A] border border-slate-100 dark:border-slate-800/80 flex flex-col justify-between">
+              <div className="p-4 sm:p-5 bg-white dark:bg-[#111821] flex flex-col justify-between">
                 <Droplets className="w-4 h-4 text-sky-500" />
                 <div className="mt-4">
                   <p className="text-xs text-slate-500 dark:text-slate-400">Kelembapan</p>
                   <p className="text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100 mt-0.5">
                     {weather.humidityPercent}%
                   </p>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                     {weather.humidityPercent >= 80 ? 'Potensi embun/kabut' : 'Relatif kering'}
                   </p>
                 </div>
               </div>
 
-              <div className="p-4 rounded-xl bg-slate-50 dark:bg-[#0D131A] border border-slate-100 dark:border-slate-800/80 flex flex-col justify-between">
+              <div className="p-4 sm:p-5 bg-white dark:bg-[#111821] flex flex-col justify-between">
                 <Eye className="w-4 h-4 text-emerald-500" />
                 <div className="mt-4">
                   <p className="text-xs text-slate-500 dark:text-slate-400">Jarak Pandang</p>
                   <p className="text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100 mt-0.5">
-                    {weather.visibilityKm} <span className="text-xs font-normal">km</span>
+                    {weather.visibilityKm} <span className="text-xs font-normal text-slate-500">km</span>
                   </p>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                     {weather.visibilityKm < 3 ? 'Waspada kabut' : 'Pandangan jelas'}
                   </p>
                 </div>
               </div>
 
-              <div className="p-4 rounded-xl bg-slate-50 dark:bg-[#0D131A] border border-slate-100 dark:border-slate-800/80 flex flex-col justify-between">
+              <div className="p-4 sm:p-5 bg-white dark:bg-[#111821] flex flex-col justify-between">
                 <Gauge className="w-4 h-4 text-amber-500" />
                 <div className="mt-4">
                   <p className="text-xs text-slate-500 dark:text-slate-400">Tekanan Udara</p>
                   <p className="text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100 mt-0.5">
-                    {weather.pressureHpa} <span className="text-xs font-normal">hPa</span>
+                    {weather.pressureHpa} <span className="text-xs font-normal text-slate-500">hPa</span>
                   </p>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">Barometrik</p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Barometrik</p>
                 </div>
               </div>
 
-              <div className="p-4 rounded-xl bg-slate-50 dark:bg-[#0D131A] border border-slate-100 dark:border-slate-800/80 flex flex-col justify-between">
+              <div className="p-4 sm:p-5 bg-white dark:bg-[#111821] flex flex-col justify-between">
                 <Thermometer className="w-4 h-4 text-amber-500" />
                 <div className="mt-4">
                   <p className="text-xs text-slate-500 dark:text-slate-400">Indeks UV</p>
                   <p className="text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100 mt-0.5">
                     {weather.uvIndex}
                   </p>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                     {weather.uvIndex >= 7 ? 'Gunakan sunblock' : 'Sedang'}
                   </p>
                 </div>
@@ -254,7 +257,7 @@ export const WeatherView: React.FC<WeatherViewProps> = ({
           </div>
 
           {/* 12-Hour Forecast Strip (Horizontal Swipe on Mobile, Grid on Tablet/Desktop) */}
-          <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A22] p-4 sm:p-6">
+          <section className="rounded-2xl border border-slate-200/90 dark:border-white/[0.08] bg-white dark:bg-[#111821] p-4 sm:p-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-2 mb-3.5 sm:mb-4">
               <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
                 Prakiraan Per Jam Puncak (12 Jam)
@@ -273,7 +276,7 @@ export const WeatherView: React.FC<WeatherViewProps> = ({
               {weather.hourly.map((hr, idx) => (
                 <div
                   key={`${hr.timeLabel}-${idx}`}
-                  className="min-w-[132px] snap-start shrink-0 sm:min-w-0 p-3.5 rounded-xl bg-slate-50 dark:bg-[#0D131A] border border-slate-100 dark:border-slate-800/80 flex flex-col justify-between gap-2"
+                  className="min-w-[132px] snap-start shrink-0 sm:min-w-0 p-3.5 rounded-xl bg-slate-50/80 dark:bg-white/[0.03] border border-slate-200/70 dark:border-white/[0.06] hover:border-emerald-500/35 transition-colors flex flex-col justify-between gap-2"
                 >
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-mono font-semibold text-slate-700 dark:text-slate-300 tabular-nums">
@@ -289,7 +292,7 @@ export const WeatherView: React.FC<WeatherViewProps> = ({
                       {hr.conditionText}
                     </p>
                   </div>
-                  <div className="pt-2 border-t border-slate-200/70 dark:border-slate-800 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 flex items-center justify-between">
+                  <div className="pt-2 border-t border-slate-200/70 dark:border-white/[0.07] text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 flex items-center justify-between">
                     <span>{hr.windKmh} km/j</span>
                     <span>{hr.precipChance}%</span>
                   </div>

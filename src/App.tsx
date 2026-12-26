@@ -4,6 +4,7 @@ import {
   CloudSun,
   Compass,
   History,
+  Maximize2,
   Moon,
   Mountain,
   ShieldAlert,
@@ -1130,16 +1131,16 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen pt-[calc(52px+env(safe-area-inset-top))] md:pt-16 bg-[#F7F8FA] text-slate-900 dark:bg-[#0B0F14] dark:text-slate-100 flex flex-col">
+    <div className="min-h-screen pt-[calc(52px+env(safe-area-inset-top))] md:pt-16 bg-[#F6F8FA] text-slate-900 dark:bg-[#0B0F14] dark:text-slate-100 flex flex-col">
       {/* Strict 3-Zone Top Bar Contract — Fixed so MountBlanc, Quick Mode Icons & SOS Darurat stay permanently pinned */}
-      <header className="fixed top-0 left-0 right-0 z-40 h-[calc(52px+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] md:h-16 md:pt-0 bg-white/95 dark:bg-[#0B0F14]/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800/90 shadow-xs">
+      <header className="fixed top-0 left-0 right-0 z-40 h-[calc(52px+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] md:h-16 md:pt-0 bg-white/88 dark:bg-[#0B0F14]/88 backdrop-blur-xl border-b border-slate-200/80 dark:border-white/[0.08]">
         <div className="max-w-7xl mx-auto h-full px-3.5 sm:px-6 flex items-center justify-between gap-2 sm:gap-4 md:gap-8">
           {/* Zone 1: Single-line Brand Wordmark */}
           <button
             type="button"
             data-testid="brand-wordmark"
             onClick={() => setActiveTab('gunung')}
-            className="font-display text-lg sm:text-xl font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0 cursor-pointer"
+            className="font-display text-lg sm:text-xl font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0 cursor-pointer transition-opacity hover:opacity-85 active:scale-[0.98]"
           >
             MountBlanc
           </button>
@@ -1147,7 +1148,7 @@ export default function App() {
           {/* Zone 2: Clean Single-Line Nav Links (Desktop) */}
           <nav
             aria-label="Navigasi utama"
-            className="hidden md:flex items-center gap-6 lg:gap-7 text-sm font-medium"
+            className="hidden md:flex items-center gap-1 lg:gap-2 text-sm font-medium"
           >
             {navItems.map((item) => {
               const active = activeTab === item.id;
@@ -1156,10 +1157,10 @@ export default function App() {
                   key={item.id}
                   type="button"
                   onClick={() => setActiveTab(item.id)}
-                  className={`py-1 whitespace-nowrap shrink-0 transition-colors border-b-2 cursor-pointer ${
+                  className={`relative px-3.5 py-2 rounded-xl whitespace-nowrap shrink-0 transition-all duration-150 active:scale-[0.98] cursor-pointer ${
                     active
-                      ? 'text-emerald-600 dark:text-emerald-400 border-emerald-500'
-                      : 'text-slate-600 dark:text-slate-400 border-transparent hover:text-slate-900 dark:hover:text-slate-100'
+                      ? 'text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 font-semibold'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100/80 dark:hover:bg-white/[0.05]'
                   }`}
                 >
                   {item.label}
@@ -1181,10 +1182,10 @@ export default function App() {
               }
               title={isOfflineMode ? 'Mode Offline (ketuk untuk Online)' : 'Mode Online (ketuk untuk Offline)'}
               onClick={() => setIsOfflineMode((v) => !v)}
-              className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl border flex items-center justify-center shrink-0 transition-colors touch-manipulation cursor-pointer ${
+              className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl border flex items-center justify-center shrink-0 transition-all duration-150 active:scale-95 touch-manipulation cursor-pointer ${
                 isOfflineMode
                   ? 'border-amber-500/50 bg-amber-500/15 text-amber-600 dark:text-amber-300 hover:bg-amber-500/20'
-                  : 'border-slate-200 dark:border-slate-700/90 bg-slate-50 dark:bg-[#17202B] text-emerald-600 dark:text-emerald-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  : 'border-slate-200/90 dark:border-white/[0.1] bg-slate-50/90 dark:bg-[#151D27] text-emerald-600 dark:text-emerald-400 hover:bg-slate-100 dark:hover:bg-[#1C2633]'
               }`}
             >
               {isOfflineMode ? (
@@ -1200,7 +1201,7 @@ export default function App() {
               aria-label={isDark ? 'Ganti ke mode terang' : 'Ganti ke mode gelap'}
               title={isDark ? 'Ganti ke Mode Terang' : 'Ganti ke Mode Gelap'}
               onClick={() => setIsDark((d) => !d)}
-              className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl border border-slate-200 dark:border-slate-700/90 bg-slate-50 dark:bg-[#17202B] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center shrink-0 transition-colors touch-manipulation cursor-pointer"
+              className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl border border-slate-200/90 dark:border-white/[0.1] bg-slate-50/90 dark:bg-[#151D27] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1C2633] flex items-center justify-center shrink-0 transition-all duration-150 active:scale-95 touch-manipulation cursor-pointer"
             >
               {isDark ? (
                 <Sun className="w-4 h-4 text-amber-400" />
@@ -1213,7 +1214,7 @@ export default function App() {
               type="button"
               data-testid="header-sos-btn"
               onClick={() => setSosOpen(true)}
-              className="min-h-[36px] sm:min-h-[40px] px-2.5 sm:px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors touch-manipulation cursor-pointer"
+              className="min-h-[36px] sm:min-h-[40px] px-2.5 sm:px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all duration-150 active:scale-[0.97] shadow-xs shadow-red-600/20 touch-manipulation cursor-pointer"
             >
               <ShieldAlert className="w-4 h-4 shrink-0" />
               <span>SOS Darurat</span>
@@ -1222,27 +1223,28 @@ export default function App() {
         </div>
       </header>
 
-      {/* Responsive Workspace Context Bar (Mountain + Basecamp Switcher & optional PWA Install) */}
-      <div className="border-b border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#10161E]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 lg:gap-4">
-          {/* Mountain & Basecamp Selectors */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:items-center gap-2 sm:gap-3 min-w-0 flex-1">
+      {/* Compact Single-Row Workspace Context Bar (Mountain + Basecamp + Quick Mode Fokus) */}
+      <div className="border-b border-slate-200/80 dark:border-white/[0.07] bg-white/95 dark:bg-[#0F151D]">
+        <div className="max-w-7xl mx-auto px-3.5 sm:px-6 py-2 flex items-center justify-between gap-2 sm:gap-3">
+          {/* Mountain & Basecamp Selectors — 1 compact row on mobile & desktop */}
+          <div className="grid grid-cols-2 lg:flex lg:items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
             <div className="flex items-center gap-2 min-w-0">
               <label
                 htmlFor="active-mountain-select"
-                className="text-xs font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0 w-16 sm:w-auto"
+                className="sr-only lg:not-sr-only text-xs font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0"
               >
                 Gunung
               </label>
               <select
                 id="active-mountain-select"
+                aria-label="Pilih Gunung"
                 value={selectedMountain.id}
                 onChange={(e) => handleSelectMountain(e.target.value)}
-                className="w-full lg:w-auto min-w-0 min-h-[42px] lg:min-h-[36px] px-3 py-1.5 rounded-xl lg:rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#17202B] text-sm font-semibold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500 truncate"
+                className="w-full lg:w-auto min-w-0 min-h-[38px] lg:min-h-[36px] px-2.5 sm:px-3 py-1.5 rounded-xl lg:rounded-lg border border-slate-200/90 dark:border-white/[0.1] bg-slate-50 dark:bg-[#161F2A] text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500 transition-colors truncate cursor-pointer"
               >
                 {INDONESIAN_MOUNTAINS.map((m) => (
                   <option key={m.id} value={m.id}>
-                    {m.name} ({m.elevationM.toLocaleString('id-ID')} mdpl)
+                    {m.name} ({m.elevationM.toLocaleString('id-ID')}m)
                   </option>
                 ))}
               </select>
@@ -1251,15 +1253,16 @@ export default function App() {
             <div className="flex items-center gap-2 min-w-0">
               <label
                 htmlFor="active-basecamp-select"
-                className="text-xs font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0 w-16 sm:w-auto"
+                className="sr-only lg:not-sr-only text-xs font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0"
               >
                 Basecamp
               </label>
               <select
                 id="active-basecamp-select"
+                aria-label="Pilih Basecamp"
                 value={activeBasecampId}
                 onChange={(e) => handleSelectBasecamp(e.target.value)}
-                className="w-full lg:w-auto min-w-0 min-h-[42px] lg:min-h-[36px] px-3 py-1.5 rounded-xl lg:rounded-lg border border-emerald-500/40 dark:border-emerald-500/40 bg-emerald-500/5 dark:bg-[#17202B] text-sm font-semibold text-slate-900 dark:text-emerald-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 truncate"
+                className="w-full lg:w-auto min-w-0 min-h-[38px] lg:min-h-[36px] px-2.5 sm:px-3 py-1.5 rounded-xl lg:rounded-lg border border-emerald-500/35 bg-emerald-500/[0.06] dark:bg-[#161F2A] text-xs sm:text-sm font-semibold text-emerald-800 dark:text-emerald-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 transition-colors truncate cursor-pointer"
               >
                 {selectedMountain.basecamps.map((bc) => (
                   <option key={bc.id} value={bc.id}>
@@ -1270,36 +1273,54 @@ export default function App() {
             </div>
           </div>
 
-          <PWAInstallButton />
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {!(isTracking || hasSessionProgress) && (
+              <button
+                type="button"
+                data-testid="open-focus-mode-btn"
+                onClick={() => setFocusCockpitOpen(true)}
+                title="Buka Mode Fokus Mendaki"
+                className="min-h-[38px] lg:min-h-[36px] px-2.5 sm:px-3 rounded-xl lg:rounded-lg border border-slate-200/90 dark:border-white/[0.1] bg-slate-50 dark:bg-[#161F2A] hover:bg-emerald-500/10 hover:border-emerald-500/40 text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-all duration-150 active:scale-[0.97] cursor-pointer"
+              >
+                <Maximize2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <span className="hidden sm:inline">Mode Fokus</span>
+                <span className="sm:hidden">Fokus</span>
+              </button>
+            )}
+            <PWAInstallButton />
+          </div>
         </div>
       </div>
 
-      {/* Glanceable Active Climb Status Bar (visible across all tabs for quick field reading) */}
-      <ActiveClimbBar
-        mountain={selectedMountain}
-        isTracking={isTracking}
-        hasSessionProgress={hasSessionProgress}
-        hikerElevationM={hikerElevationM}
-        elapsedSeconds={elapsedSeconds}
-        trailPosition={activeTrailPosition}
-        snapshot={activeClimbSnapshot}
-        climbDirection={climbDirection}
-        onChangeClimbDirection={handleChangeClimbDirection}
-        batterySaverMode={batterySaverMode}
-        offTrackAlarm={offTrackAlarm}
-        liveHeartRateBpm={liveHeartRateBpm}
-        onStartOrResume={handleStartTracking}
-        onPause={() => setIsTracking(false)}
-        onOpenFocusCockpit={() => setFocusCockpitOpen(true)}
-        onOpenMapTab={() => {
-          setActiveTab('peta');
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        }}
-        isOnMapTab={activeTab === 'peta'}
-      />
+      {/* Glanceable Active Climb Status Bar — shown automatically when a climb is active or paused */}
+      {(isTracking || hasSessionProgress) && (
+        <ActiveClimbBar
+          mountain={selectedMountain}
+          isTracking={isTracking}
+          hasSessionProgress={hasSessionProgress}
+          hikerElevationM={hikerElevationM}
+          elapsedSeconds={elapsedSeconds}
+          trailPosition={activeTrailPosition}
+          snapshot={activeClimbSnapshot}
+          climbDirection={climbDirection}
+          onChangeClimbDirection={handleChangeClimbDirection}
+          batterySaverMode={batterySaverMode}
+          offTrackAlarm={offTrackAlarm}
+          liveHeartRateBpm={liveHeartRateBpm}
+          onStartOrResume={handleStartTracking}
+          onPause={() => setIsTracking(false)}
+          onOpenFocusCockpit={() => setFocusCockpitOpen(true)}
+          onOpenMapTab={() => {
+            setActiveTab('peta');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          isOnMapTab={activeTab === 'peta'}
+        />
+      )}
 
-      {/* Main Content Area */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-3.5 sm:px-6 py-4 sm:py-8 pb-24 md:pb-12">
+      {/* Main Content Area with smooth compositor-only tab transitions */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-3.5 sm:px-6 py-4 sm:py-7 pb-24 md:pb-12">
+        <div key={activeTab} className="mb-tab-enter">
         {activeTab === 'gunung' && (
           <MountainExplorer
             mountains={INDONESIAN_MOUNTAINS}
@@ -1458,10 +1479,11 @@ export default function App() {
             }}
           />
         )}
+        </div>
       </main>
 
       {/* Quiet Footer (Desktop) */}
-      <footer className="hidden md:block border-t border-slate-200 dark:border-slate-800/80 py-5 px-6 text-xs text-slate-500 dark:text-slate-400">
+      <footer className="hidden md:block border-t border-slate-200/80 dark:border-white/[0.07] py-5 px-6 text-xs text-slate-500 dark:text-slate-400">
         <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
           <span>MountBlanc · Panduan &amp; Navigasi Pendakian Gunung Indonesia</span>
           <span>
@@ -1470,10 +1492,10 @@ export default function App() {
         </div>
       </footer>
 
-      {/* Compact Mobile Bottom Navigation Bar */}
+      {/* Modern Mobile Bottom Navigation Bar */}
       <nav
         aria-label="Navigasi seluler"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-[56px] pb-[env(safe-area-inset-bottom)] bg-white/95 dark:bg-[#0B0F14]/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 grid grid-cols-5"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-[60px] pb-[env(safe-area-inset-bottom)] bg-white/92 dark:bg-[#0B0F14]/92 backdrop-blur-xl border-t border-slate-200/80 dark:border-white/[0.08] grid grid-cols-5"
       >
         {navItems.map((item) => {
           const active = activeTab === item.id;
@@ -1482,12 +1504,18 @@ export default function App() {
               key={item.id}
               type="button"
               onClick={() => setActiveTab(item.id)}
-              className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
+              className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-all duration-150 active:scale-95 cursor-pointer ${
                 active
                   ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
                   : 'text-slate-500 dark:text-slate-400'
               }`}
             >
+              {active && (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-0 left-1/2 -translate-x-1/2 w-8 h-0.5 rounded-full bg-emerald-500"
+                />
+              )}
               {item.icon}
               <span className="text-[10px] font-medium whitespace-nowrap">{item.label}</span>
             </button>
@@ -1594,7 +1622,7 @@ export default function App() {
           role="status"
           aria-live="polite"
           data-testid="nav-feedback-toast"
-          className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-[65] max-w-[92vw] px-4 py-2.5 rounded-xl bg-slate-900/95 dark:bg-slate-800/95 border border-emerald-500/40 text-white text-xs font-medium shadow-lg text-center"
+          className="mb-toast-in fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-[65] max-w-[92vw] px-4 py-2.5 rounded-xl bg-slate-900/95 dark:bg-[#141D28]/95 backdrop-blur-md border border-emerald-500/40 text-white text-xs font-medium shadow-xl text-center"
         >
           {navToast}
         </div>

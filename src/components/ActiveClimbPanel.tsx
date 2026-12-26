@@ -108,14 +108,14 @@ export const ActiveClimbBar: React.FC<ActiveClimbBarProps> = ({
     <section
       data-testid="active-climb-bar"
       aria-label="Ringkasan pendakian yang sedang berlangsung"
-      className={`border-b ${
+      className={`mb-tab-enter border-b ${
         batterySaverMode ? '' : 'transition-colors'
       } ${
         isOffTrack
-          ? 'bg-red-950/90 border-red-500/60 text-white'
+          ? 'bg-red-950/95 border-red-500/50 text-white'
           : isTracking
-          ? 'bg-emerald-950/90 dark:bg-[#0D1E1B] border-emerald-500/40 text-white'
-          : 'bg-slate-900 dark:bg-[#111923] border-slate-800 text-slate-100'
+          ? 'bg-emerald-950/95 dark:bg-[#0D1E1B] border-emerald-500/35 text-white'
+          : 'bg-slate-900 dark:bg-[#111923] border-white/[0.08] text-slate-100'
       }`}
     >
       <div className="max-w-7xl mx-auto px-3.5 sm:px-6 py-2.5 space-y-2">
@@ -123,16 +123,16 @@ export const ActiveClimbBar: React.FC<ActiveClimbBarProps> = ({
           {/* Left: Climb Status + Current Position & Next Pos */}
           <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5 min-w-0">
             <div className="flex items-center gap-2 min-w-0">
-              <span
-                className={`w-2.5 h-2.5 rounded-full shrink-0 ${
-                  isOffTrack
-                    ? `bg-red-400 ${batterySaverMode ? '' : 'animate-ping'}`
-                    : isTracking
-                    ? `bg-emerald-400 ${batterySaverMode ? '' : 'animate-pulse'}`
-                    : 'bg-amber-400'
-                }`}
-              />
-              <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-emerald-300 shrink-0">
+              {(isOffTrack || isTracking) && (
+                <span
+                  className={`w-2 h-2 rounded-full shrink-0 ${
+                    isOffTrack
+                      ? `bg-red-400 ${batterySaverMode ? '' : 'animate-ping'}`
+                      : `bg-emerald-400 ${batterySaverMode ? '' : 'animate-pulse'}`
+                  }`}
+                />
+              )}
+              <span className="text-[11px] font-mono font-bold tracking-wide text-emerald-300 shrink-0">
                 {isOffTrack
                   ? offTrackAlarm.alarmActive
                     ? 'ALARM KELUAR JALUR'
@@ -141,11 +141,7 @@ export const ActiveClimbBar: React.FC<ActiveClimbBarProps> = ({
                   ? isDescent
                     ? 'SEDANG TURUN'
                     : 'SEDANG NAIK'
-                  : hasSessionProgress
-                  ? 'JEDA'
-                  : isDescent
-                  ? 'SIAP TURUN'
-                  : 'SIAP NAIK'}
+                  : 'JEDA PENDAKIAN'}
               </span>
               <span className="text-xs sm:text-sm font-semibold text-white truncate">
                 {mountain.name} · {mountain.activeBasecamp?.shortName || mountain.mainRoute}
@@ -450,27 +446,27 @@ export const ActiveClimbCockpitModal: React.FC<ActiveClimbCockpitModalProps> = (
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#070B10] overflow-y-auto"
+      className="fixed inset-0 z-50 bg-[#070B10]/98 backdrop-blur-md overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-labelledby="focus-climb-title"
       data-testid="active-climb-cockpit"
     >
-      <div className="max-w-3xl mx-auto px-4 sm:px-6 py-4 sm:py-6 pb-10 space-y-4 sm:space-y-5 text-slate-100">
+      <div className="mb-modal-in max-w-3xl mx-auto px-4 sm:px-6 py-4 sm:py-6 pb-10 space-y-4 sm:space-y-5 text-slate-100">
         {/* Top Bar */}
-        <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-800">
+        <div className="flex items-start justify-between gap-3 pb-3 border-b border-white/[0.08]">
           <div className="min-w-0">
             <div className="flex items-center gap-2 text-xs font-mono">
-              <span
-                className={`w-2.5 h-2.5 rounded-full ${
-                  hasCoords && trailPosition.isOffTrack
-                    ? `bg-red-500 ${batterySaverMode ? '' : 'animate-ping'}`
-                    : isTracking
-                    ? `bg-emerald-400 ${batterySaverMode ? '' : 'animate-pulse'}`
-                    : 'bg-amber-400'
-                }`}
-              />
-              <span className="uppercase tracking-wider font-bold text-emerald-400">
+              {(isTracking || (hasCoords && trailPosition.isOffTrack)) && (
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    hasCoords && trailPosition.isOffTrack
+                      ? `bg-red-500 ${batterySaverMode ? '' : 'animate-ping'}`
+                      : `bg-emerald-400 ${batterySaverMode ? '' : 'animate-pulse'}`
+                  }`}
+                />
+              )}
+              <span className="font-semibold text-emerald-400">
                 Mode Fokus · {isDescent ? 'Mode Turun ke Basecamp' : 'Mode Naik ke Puncak'}
               </span>
             </div>

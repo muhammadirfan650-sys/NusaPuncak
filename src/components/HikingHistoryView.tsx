@@ -43,7 +43,7 @@ interface HikingHistoryViewProps {
 
 const SOURCE_LABELS: Record<TrackSourceType, string> = {
   'live-gps': 'Live GPS',
-  'garmin-gpx': 'Garmin GPX',
+  'garmin-gpx': 'Impor GPX',
   manual: 'Catatan Manual',
 };
 
@@ -258,15 +258,12 @@ export const HikingHistoryView: React.FC<HikingHistoryViewProps> = ({
       {/* Header + Action Strip */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <p className="text-xs font-mono uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
-            Logbook Pendaki · Tersimpan Offline
-          </p>
-          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white mt-1">
+          <h1 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
             Riwayat Pendakian
           </h1>
-          <p className="text-sm text-slate-600 dark:text-slate-400 mt-1 max-w-2xl">
-            Rekap seluruh perjalanan gunung Anda dari Live GPS, file GPX Garmin Forerunner 165,
-            maupun catatan puncak manual.
+          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1 max-w-2xl">
+            Rekap perjalanan gunung Anda dari Live GPS, file GPX / jam GPS, maupun catatan manual
+            yang tersimpan offline di perangkat.
           </p>
         </div>
 
@@ -278,15 +275,15 @@ export const HikingHistoryView: React.FC<HikingHistoryViewProps> = ({
             onChange={handleGpxFileChange}
             className="sr-only"
             id="history-gpx-upload"
-            aria-label="Impor file GPX Garmin ke riwayat pendakian"
+            aria-label="Impor file GPX ke riwayat pendakian"
           />
           <button
             type="button"
             onClick={() => gpxInputRef.current?.click()}
-            className="min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131A22] hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs sm:text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap transition-colors"
+            className="min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-200/90 dark:border-white/[0.1] bg-white dark:bg-[#111821] hover:bg-slate-50 dark:hover:bg-white/[0.05] text-slate-800 dark:text-slate-100 text-xs sm:text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap transition-all duration-150 active:scale-[0.98] cursor-pointer"
           >
             <Upload className="w-4 h-4 text-sky-500" />
-            Impor GPX Garmin
+            Impor GPX
           </button>
 
           <button
@@ -299,7 +296,7 @@ export const HikingHistoryView: React.FC<HikingHistoryViewProps> = ({
                 );
               }
             }}
-            className="min-h-[42px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap transition-colors"
+            className="min-h-[42px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap transition-all duration-150 active:scale-[0.98] shadow-xs shadow-emerald-600/20 cursor-pointer"
           >
             {showManualForm ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
             {showManualForm ? 'Tutup Form' : 'Catat Pendakian'}
@@ -334,7 +331,7 @@ export const HikingHistoryView: React.FC<HikingHistoryViewProps> = ({
         data-testid="history-stats-grid"
         className="grid grid-cols-2 lg:grid-cols-5 gap-3 font-mono tabular-nums"
       >
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A22] p-4">
+        <div className="rounded-2xl border border-slate-200/90 dark:border-white/[0.08] bg-white dark:bg-[#111821] p-4">
           <dt className="text-xs font-sans text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
             <Award className="w-3.5 h-3.5 text-emerald-500" />
             Total Pendakian
@@ -347,7 +344,7 @@ export const HikingHistoryView: React.FC<HikingHistoryViewProps> = ({
           </p>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A22] p-4">
+        <div className="rounded-2xl border border-slate-200/90 dark:border-white/[0.08] bg-white dark:bg-[#111821] p-4">
           <dt className="text-xs font-sans text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
             <Mountain className="w-3.5 h-3.5 text-amber-500" />
             Gunung Didaki
@@ -361,7 +358,7 @@ export const HikingHistoryView: React.FC<HikingHistoryViewProps> = ({
           </p>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A22] p-4">
+        <div className="rounded-2xl border border-slate-200/90 dark:border-white/[0.08] bg-white dark:bg-[#111821] p-4">
           <dt className="text-xs font-sans text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
             <Activity className="w-3.5 h-3.5 text-sky-500" />
             Total Jarak
@@ -374,7 +371,7 @@ export const HikingHistoryView: React.FC<HikingHistoryViewProps> = ({
           </p>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A22] p-4">
+        <div className="rounded-2xl border border-slate-200/90 dark:border-white/[0.08] bg-white dark:bg-[#111821] p-4">
           <dt className="text-xs font-sans text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
             <TrendingUp className="w-3.5 h-3.5 text-emerald-500" />
             Elevasi Naik
@@ -388,7 +385,7 @@ export const HikingHistoryView: React.FC<HikingHistoryViewProps> = ({
           </p>
         </div>
 
-        <div className="col-span-2 lg:col-span-1 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A22] p-4">
+        <div className="col-span-2 lg:col-span-1 rounded-2xl border border-slate-200/90 dark:border-white/[0.08] bg-white dark:bg-[#111821] p-4">
           <dt className="text-xs font-sans text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
             <MapPin className="w-3.5 h-3.5 text-amber-400" />
             Puncak Tertinggi
@@ -408,7 +405,7 @@ export const HikingHistoryView: React.FC<HikingHistoryViewProps> = ({
       {showManualForm && (
         <form
           onSubmit={handleManualSubmit}
-          className="rounded-2xl border border-emerald-500/35 bg-white dark:bg-[#131A22] p-5 space-y-4"
+          className="mb-tab-enter rounded-2xl border border-emerald-500/35 bg-white dark:bg-[#111821] p-5 space-y-4"
         >
           <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
             <div>
@@ -640,13 +637,13 @@ export const HikingHistoryView: React.FC<HikingHistoryViewProps> = ({
         <div
           role="group"
           aria-label="Filter sumber riwayat pendakian"
-          className="flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 overflow-x-auto no-scrollbar"
+          className="flex items-center gap-1 p-1 rounded-xl bg-slate-100/90 dark:bg-[#111821] border border-slate-200/80 dark:border-white/[0.08] overflow-x-auto no-scrollbar"
         >
           {(
             [
               { id: 'all', label: 'Semua' },
               { id: 'live-gps', label: 'Live GPS' },
-              { id: 'garmin-gpx', label: 'Garmin GPX' },
+              { id: 'garmin-gpx', label: 'Impor GPX' },
               { id: 'manual', label: 'Manual' },
             ] as const
           ).map((tab) => (
@@ -654,9 +651,9 @@ export const HikingHistoryView: React.FC<HikingHistoryViewProps> = ({
               key={tab.id}
               type="button"
               onClick={() => setFilterSource(tab.id)}
-              className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
+              className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all duration-150 cursor-pointer ${
                 filterSource === tab.id
-                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
+                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
@@ -673,14 +670,14 @@ export const HikingHistoryView: React.FC<HikingHistoryViewProps> = ({
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Cari gunung, jalur, atau catatan..."
             aria-label="Cari riwayat pendakian"
-            className="w-full min-h-[40px] pl-9 pr-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A22] text-xs sm:text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400"
+            className="w-full min-h-[40px] pl-9 pr-3 rounded-xl border border-slate-200/90 dark:border-white/[0.08] bg-white dark:bg-[#111821] text-xs sm:text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
           />
         </div>
       </div>
 
       {/* History Timeline / Cards */}
       {filteredSessions.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-white/70 dark:bg-[#131A22]/60 p-8 sm:p-10 text-center space-y-3">
+        <div className="rounded-2xl border border-dashed border-slate-300 dark:border-white/[0.12] bg-white/80 dark:bg-[#111821]/70 p-8 sm:p-10 text-center space-y-3">
           <Mountain className="w-9 h-9 text-emerald-500/80 mx-auto" />
           <h2 className="text-base font-semibold text-slate-900 dark:text-white">
             {sessions.length === 0
@@ -689,7 +686,7 @@ export const HikingHistoryView: React.FC<HikingHistoryViewProps> = ({
           </h2>
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto">
             {sessions.length === 0
-              ? 'Mulai rekam perjalanan lewat Live GPS, impor file GPX dari Garmin Forerunner 165, atau catat pendakian terakhir Anda secara manual.'
+              ? 'Mulai rekam perjalanan lewat Live GPS, impor file GPX dari jam GPS, atau catat pendakian terakhir Anda secara manual.'
               : 'Coba ubah filter sumber atau kata kunci pencarian Anda.'}
           </p>
           {sessions.length === 0 && (
@@ -697,7 +694,7 @@ export const HikingHistoryView: React.FC<HikingHistoryViewProps> = ({
               <button
                 type="button"
                 onClick={() => setShowManualForm(true)}
-                className="min-h-[40px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                className="min-h-[40px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-all duration-150 active:scale-[0.98] cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Catat Pendakian Pertama
@@ -705,7 +702,7 @@ export const HikingHistoryView: React.FC<HikingHistoryViewProps> = ({
               <button
                 type="button"
                 onClick={onGoToMapTab}
-                className="min-h-[40px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold inline-flex items-center gap-1.5"
+                className="min-h-[40px] px-4 rounded-xl border border-slate-200/90 dark:border-white/[0.1] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.06] text-xs font-semibold inline-flex items-center gap-1.5 transition-all duration-150 active:scale-[0.98] cursor-pointer"
               >
                 <Compass className="w-3.5 h-3.5" />
                 Buka Peta &amp; Live GPS

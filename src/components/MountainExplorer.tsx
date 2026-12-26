@@ -112,9 +112,9 @@ export const MountainExplorer: React.FC<MountainExplorerProps> = ({
   return (
     <div className="space-y-6 sm:space-y-8">
       {/* Selected Mountain Editorial Overview */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-stretch">
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-stretch">
         {/* Hero Image Panel */}
-        <div className="lg:col-span-7 relative rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-900 min-h-[290px] sm:min-h-[360px]">
+        <div className="lg:col-span-7 relative rounded-2xl overflow-hidden border border-slate-200/90 dark:border-white/[0.08] bg-slate-900 min-h-[270px] sm:min-h-[350px] shadow-xs">
           {!failedImages[selectedMountain.id] ? (
             <img
               src={selectedMountain.imageUrl}
@@ -130,15 +130,15 @@ export const MountainExplorer: React.FC<MountainExplorerProps> = ({
               <Mountain className="w-16 h-16 text-emerald-500/50" />
             </div>
           )}
-          <div className="absolute inset-0 bg-gradient-to-t from-[#070A0E]/96 via-[#070A0E]/68 to-[#070A0E]/25" />
-          <div className="relative z-10 h-full flex flex-col justify-end pt-16 sm:pt-24 p-4 sm:p-6 lg:p-8 text-white">
+          <div className="absolute inset-0 bg-gradient-to-t from-[#06090D] via-[#06090D]/65 to-[#06090D]/20" />
+          <div className="relative z-10 h-full flex flex-col justify-end pt-14 sm:pt-24 p-4 sm:p-6 lg:p-8 text-white">
             <p className="text-xs sm:text-sm text-emerald-300 font-medium drop-shadow-sm">
               {selectedMountain.province} · {selectedMountain.island} · {selectedMountain.nationalPark}
             </p>
-            <h1 className="text-2xl sm:text-4xl font-bold tracking-tight mt-1.5 text-white">
+            <h1 className="text-2xl sm:text-4xl font-bold tracking-tight mt-1 text-white">
               {selectedMountain.name}
             </h1>
-            <p className="text-xs sm:text-sm text-slate-200 mt-2 max-w-2xl leading-relaxed">
+            <p className="text-xs sm:text-sm text-slate-200/95 mt-2 max-w-2xl leading-relaxed">
               {selectedMountain.summary}
             </p>
             <div className="flex flex-wrap items-center gap-x-3 sm:gap-x-5 gap-y-1.5 mt-4 pt-3.5 border-t border-white/15 text-xs sm:text-sm text-slate-200 font-mono tabular-nums">
@@ -154,7 +154,7 @@ export const MountainExplorer: React.FC<MountainExplorerProps> = ({
         </div>
 
         {/* Key Expedition Information Card */}
-        <div className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A22] p-4 sm:p-6 flex flex-col justify-between gap-5">
+        <div className="lg:col-span-5 rounded-2xl border border-slate-200/90 dark:border-white/[0.08] bg-white dark:bg-[#111821] p-4 sm:p-6 flex flex-col justify-between gap-5">
           <div>
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
@@ -225,11 +225,11 @@ export const MountainExplorer: React.FC<MountainExplorerProps> = ({
             </dl>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-4 border-t border-slate-100 dark:border-slate-800">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-4 border-t border-slate-100 dark:border-white/[0.07]">
             <button
               type="button"
               onClick={() => onOpenPostOnMap(selectedMountain, selectedMountain.posts[0])}
-              className="min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+              className="min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all duration-150 active:scale-[0.98] shadow-xs shadow-emerald-600/20 whitespace-nowrap cursor-pointer"
             >
               <Compass className="w-4 h-4 shrink-0" />
               Buka Peta &amp; GPS
@@ -237,10 +237,10 @@ export const MountainExplorer: React.FC<MountainExplorerProps> = ({
             <button
               type="button"
               onClick={() => onDownloadOfflinePack(selectedMountain)}
-              className={`min-h-[44px] px-4 py-2.5 rounded-xl border text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap ${
+              className={`min-h-[44px] px-4 py-2.5 rounded-xl border text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all duration-150 active:scale-[0.98] whitespace-nowrap cursor-pointer ${
                 isPackSaved
                   ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                  : 'border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  : 'border-slate-300 dark:border-white/[0.12] text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/[0.05]'
               }`}
             >
               {isPackSaved ? (
@@ -262,7 +262,7 @@ export const MountainExplorer: React.FC<MountainExplorerProps> = ({
       {/* Pilihan Basecamp / Jalur Pendakian */}
       <section
         aria-labelledby="basecamp-selector-heading"
-        className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A22] p-4 sm:p-6 space-y-4"
+        className="rounded-2xl border border-slate-200/90 dark:border-white/[0.08] bg-white dark:bg-[#111821] p-4 sm:p-6 space-y-4"
       >
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
           <div>
@@ -713,10 +713,10 @@ export const MountainExplorer: React.FC<MountainExplorerProps> = ({
               return (
                 <article
                   key={m.id}
-                  className={`rounded-2xl overflow-hidden border transition-colors bg-white dark:bg-[#131A22] flex flex-col ${
+                  className={`group rounded-2xl overflow-hidden border transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md bg-white dark:bg-[#111821] flex flex-col ${
                     active
-                      ? 'border-emerald-500 ring-1 ring-emerald-500/40'
-                      : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                      ? 'border-emerald-500 ring-1 ring-emerald-500/35'
+                      : 'border-slate-200/90 dark:border-white/[0.08] hover:border-slate-300 dark:hover:border-white/[0.16]'
                   }`}
                 >
                   <div className="relative aspect-[16/9] bg-slate-900 overflow-hidden">
@@ -728,14 +728,14 @@ export const MountainExplorer: React.FC<MountainExplorerProps> = ({
                         onError={() =>
                           setFailedImages((prev) => ({ ...prev, [m.id]: true }))
                         }
-                        className="w-full h-full object-cover"
+                        className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
                       />
                     ) : (
                       <div className="w-full h-full bg-gradient-to-br from-slate-800 to-emerald-950 flex items-center justify-center">
                         <Mountain className="w-10 h-10 text-emerald-500/50" />
                       </div>
                     )}
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-transparent" />
                     <div className="absolute bottom-3 left-4 right-4 flex items-end justify-between gap-2 text-white">
                       <div className="min-w-0">
                         <p className="text-[11px] text-slate-200 truncate">

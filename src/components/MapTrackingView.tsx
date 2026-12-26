@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDownRight,
@@ -6,10 +6,13 @@ import {
   Bell,
   BellOff,
   CheckCircle2,
+  ChevronDown,
   Download,
   Droplets,
-  FileDown,
+  HardDrive,
+  History,
   Layers,
+  ListTree,
   MapPin,
   Navigation,
   Pause,
@@ -18,7 +21,7 @@ import {
   Save,
   Tent,
   Trash2,
-  WifiOff,
+  Watch,
   X,
 } from 'lucide-react';
 import {
@@ -42,7 +45,6 @@ import {
   calculateBearingDegrees,
   evaluateTrailPosition,
   formatStopwatch,
-  generateGpxXml,
 } from '../utils/hikingMath';
 import { CompassTargetSummary, NearbyJunctionAlert } from '../utils/antiLostNav';
 import { getCampAreasForPosts } from '../utils/mapLabels';
@@ -232,52 +234,47 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
   }, [recordedPoints, trailPosition.bearingToNextPostDeg]);
 
   const activePack = offlinePacks[selectedMountain.id];
+  const downloadedPackCount = Object.keys(offlinePacks).length;
 
-  const handleExportGpx = (session: SavedTrackSession) => {
-    const xml = generateGpxXml(session.mountainName, session.routeName, session.points);
-    const blob = new Blob([xml], { type: 'application/gpx+xml' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `mountblanc-${session.mountainId}-${session.id.slice(-4)}.gpx`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const activeBasecampId =
-    selectedMountain.activeBasecamp?.id ?? selectedMountain.basecamps[0]?.id;
+  const [garminDrawerOpen, setGarminDrawerOpen] = useState(false);
+  const [offlinePacksOpen, setOfflinePacksOpen] = useState(false);
+  const [allPostsOpen, setAllPostsOpen] = useState(false);
 
   const campAreas = useMemo(
     () => getCampAreasForPosts(selectedMountain.posts),
     [selectedMountain.posts]
   );
 
+  // Keep unused legacy callbacks cleanly referenced if needed by callers
+  void onSelectBasecamp;
+  void onToggleOfflineMode;
+  void onDeleteSavedSession;
+
   return (
-    <div className="space-y-4 sm:space-y-6">
-      {/* Map Controls Strip */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A22] p-3.5 sm:p-4 space-y-3">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-3">
-            <div className="flex items-center gap-2">
+    <div className="space-y-4 sm:space-y-5">
+      {/* Streamlined Single-Row Map Controls Bar (Offline & Basecamp already live in top bar) */}
+      <div className="rounded-2xl border border-slate-200/90 dark:border-white/[0.08] bg-white dark:bg-[#111821] p-3 sm:p-3.5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+            <div className="hidden lg:flex items-center gap-2 pr-1">
               <Layers className="w-4 h-4 text-emerald-500 shrink-0" />
-              <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                Peta &amp; Pelacakan GPS
+              <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                Layer Peta
               </span>
             </div>
-            <span className="text-slate-300 dark:text-slate-700 hidden sm:inline">|</span>
             <div
               role="group"
               aria-label="Pilih jenis peta"
-              className="grid grid-cols-3 sm:flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800"
+              className="grid grid-cols-3 sm:flex items-center gap-1 p-1 rounded-xl bg-slate-100/90 dark:bg-[#0B0F14] border border-slate-200/80 dark:border-white/[0.07]"
             >
               <button
                 type="button"
                 aria-pressed={!isOfflineMode && mapEngine === 'osm-terrain'}
                 onClick={() => onChangeMapEngine('osm-terrain')}
-                className={`min-h-[42px] sm:min-h-[36px] px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap touch-manipulation cursor-pointer ${
+                className={`min-h-[40px] sm:min-h-[34px] px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all duration-150 active:scale-[0.98] touch-manipulation cursor-pointer ${
                   !isOfflineMode && mapEngine === 'osm-terrain'
-                    ? 'bg-emerald-600 text-white shadow-sm'
-                    : 'text-slate-700 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-800/70'
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'text-slate-700 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-white/[0.06]'
                 }`}
               >
                 Medan
@@ -286,10 +283,10 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
                 type="button"
                 aria-pressed={!isOfflineMode && mapEngine === 'esri-satellite'}
                 onClick={() => onChangeMapEngine('esri-satellite')}
-                className={`min-h-[42px] sm:min-h-[36px] px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap touch-manipulation cursor-pointer ${
+                className={`min-h-[40px] sm:min-h-[34px] px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all duration-150 active:scale-[0.98] touch-manipulation cursor-pointer ${
                   !isOfflineMode && mapEngine === 'esri-satellite'
-                    ? 'bg-emerald-600 text-white shadow-sm'
-                    : 'text-slate-700 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-800/70'
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'text-slate-700 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-white/[0.06]'
                 }`}
               >
                 Satelit
@@ -298,10 +295,10 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
                 type="button"
                 aria-pressed={isOfflineMode || mapEngine === 'offline-topo'}
                 onClick={() => onChangeMapEngine('offline-topo')}
-                className={`min-h-[42px] sm:min-h-[36px] px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap touch-manipulation cursor-pointer ${
+                className={`min-h-[40px] sm:min-h-[34px] px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all duration-150 active:scale-[0.98] touch-manipulation cursor-pointer ${
                   isOfflineMode || mapEngine === 'offline-topo'
-                    ? 'bg-emerald-600 text-white shadow-sm'
-                    : 'text-slate-700 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-800/70'
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'text-slate-700 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-white/[0.06]'
                 }`}
               >
                 Topo Offline
@@ -309,68 +306,26 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onToggleOfflineMode}
-              className={`min-h-[42px] sm:min-h-[40px] px-3 py-2 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${
-                isOfflineMode
-                  ? 'border-amber-500/50 bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                  : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              <WifiOff className="w-3.5 h-3.5 shrink-0" />
-              {isOfflineMode ? 'Offline Aktif' : 'Mode Offline'}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onDownloadOfflinePack(selectedMountain)}
-              className="min-h-[42px] sm:min-h-[40px] px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap truncate cursor-pointer"
-            >
-              {activePack ? (
-                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-              ) : (
-                <Download className="w-3.5 h-3.5 shrink-0" />
-              )}
-              <span className="truncate">
-                {activePack ? (
-                  'Topo Tersimpan'
-                ) : (
-                  <>
-                    <span className="sm:hidden">Unduh ({selectedMountain.offlinePackSizeMb} MB)</span>
-                    <span className="hidden sm:inline">
-                      Simpan Offline ({selectedMountain.offlinePackSizeMb} MB)
-                    </span>
-                  </>
-                )}
-              </span>
-            </button>
-          </div>
-        </div>
-
-        {/* Basecamp Route Switcher Strip */}
-        <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800/80 flex items-center gap-2 overflow-x-auto no-scrollbar">
-          <span className="text-xs font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
-            Jalur Basecamp:
-          </span>
-          {selectedMountain.basecamps.map((bc) => {
-            const active = bc.id === activeBasecampId;
-            return (
-              <button
-                key={bc.id}
-                type="button"
-                onClick={() => onSelectBasecamp(bc.id)}
-                className={`min-h-[36px] px-3 py-1.5 rounded-lg border text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
-                  active
-                    ? 'border-emerald-500 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-semibold'
-                    : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                {bc.shortName} ({bc.posts.length} pos)
-              </button>
-            );
-          })}
+          <button
+            type="button"
+            onClick={() => onDownloadOfflinePack(selectedMountain)}
+            className={`min-h-[40px] sm:min-h-[36px] px-3.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-all duration-150 active:scale-[0.98] cursor-pointer ${
+              activePack
+                ? 'border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/15'
+                : 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-xs shadow-emerald-600/20'
+            }`}
+          >
+            {activePack ? (
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+            ) : (
+              <Download className="w-3.5 h-3.5 shrink-0" />
+            )}
+            <span>
+              {activePack
+                ? 'Peta Offline Tersimpan'
+                : `Simpan Offline (${selectedMountain.offlinePackSizeMb} MB)`}
+            </span>
+          </button>
         </div>
       </div>
 
@@ -794,8 +749,8 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
               </div>
             </dl>
 
-            {/* Nearest & Next Post Info */}
-            <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2 text-xs">
+            {/* Nearest & Next Post Info + Shortcut to Riwayat Logbook */}
+            <div className="pt-3 border-t border-slate-100 dark:border-white/[0.07] space-y-2 text-xs">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-slate-500 dark:text-slate-400">Pos Terdekat</span>
                 <span className="font-semibold text-slate-900 dark:text-slate-100 text-right">
@@ -819,6 +774,21 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
                   {(hikerCoords ?? selectedMountain.posts[0].coordinates).lng.toFixed(5)}
                 </span>
               </div>
+              {savedSessions.length > 0 && (
+                <div className="pt-2 border-t border-slate-100 dark:border-white/[0.06]">
+                  <button
+                    type="button"
+                    onClick={onOpenHistoryTab}
+                    className="w-full min-h-[36px] px-3 rounded-xl border border-slate-200/90 dark:border-white/[0.08] bg-slate-50 dark:bg-[#0D131A] hover:border-emerald-500/40 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <History className="w-3.5 h-3.5 text-emerald-500" />
+                      Riwayat Tersimpan ({savedSessions.length})
+                    </span>
+                    <span className="text-emerald-600 dark:text-emerald-400">Buka →</span>
+                  </button>
+                </div>
+              )}
             </div>
           </section>
 
@@ -840,209 +810,223 @@ export const MapTrackingView: React.FC<MapTrackingViewProps> = ({
             }}
           />
 
-          {/* Garmin Forerunner 165 & GPX Course Integration */}
-          <GarminSyncCard
-            mountain={selectedMountain}
-            allMountains={mountains}
-            liveHeartRateBpm={liveHeartRateBpm}
-            hrDeviceName={hrDeviceName}
-            onUpdateHeartRate={onUpdateHeartRate}
-            onImportGpxSession={onImportGpxSession}
-            trailRoute={trailRoute}
-          />
-
-          {/* Offline Map Packs Manager */}
-          <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A22] p-5 space-y-3">
-            <div>
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                Manajer Paket Peta Offline (GeoJSON)
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
-                Menyimpan data vektor kontur elevasi GeoJSON lokal, jalur asli OSM, seluruh pos
-                &amp; basecamp, cuaca terakhir, dan kontak SAR ke perangkat untuk mode pesawat.
-              </p>
-            </div>
-
-            <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/80 pr-1">
-              {mountains.map((m) => {
-                const pack = offlinePacks[m.id];
-                return (
-                  <div
-                    key={m.id}
-                    className="py-2.5 flex items-center justify-between gap-2 text-xs"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => onSelectMountain(m)}
-                      className="text-left min-w-0 flex-1 group py-1 cursor-pointer"
-                    >
-                      <p className="font-semibold text-slate-900 dark:text-slate-100 group-hover:text-emerald-500 truncate">
-                        {m.name}
-                      </p>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-                        {m.basecamps.length} basecamp · {m.offlinePackSizeMb} MB
-                        {pack ? ' · GeoJSON Tersimpan' : ''}
-                      </p>
-                    </button>
-
-                    {pack ? (
-                      <button
-                        type="button"
-                        onClick={() => onDeleteOfflinePack(m.id)}
-                        aria-label={`Hapus paket offline ${m.name}`}
-                        className="min-h-[40px] min-w-[40px] rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-red-500 hover:border-red-500/40 flex items-center justify-center shrink-0 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => onDownloadOfflinePack(m)}
-                        aria-label={`Unduh paket offline ${m.name}`}
-                        className="min-h-[40px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 font-medium whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                        Unduh
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+          {/* Collapsible Secondary Tool: GPX & GPS Watch Sync */}
+          <section className="rounded-2xl border border-slate-200/90 dark:border-white/[0.08] bg-white dark:bg-[#111821] overflow-hidden">
+            <button
+              type="button"
+              aria-expanded={garminDrawerOpen}
+              onClick={() => setGarminDrawerOpen((v) => !v)}
+              className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50/80 dark:hover:bg-white/[0.03] transition-colors cursor-pointer"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Watch className="w-4 h-4 text-cyan-500 shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                    Sinkronisasi GPX &amp; Jam GPS
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                    {liveHeartRateBpm !== null
+                      ? `Sensor HR aktif · ${liveHeartRateBpm} bpm`
+                      : 'Ekspor/Impor GPX & detak jantung BLE'}
+                  </p>
+                </div>
+              </div>
+              <ChevronDown
+                className={`w-4 h-4 text-slate-400 shrink-0 transition-transform duration-200 ${
+                  garminDrawerOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+            {garminDrawerOpen && (
+              <div className="border-t border-slate-100 dark:border-white/[0.07] p-3">
+                <GarminSyncCard
+                  mountain={selectedMountain}
+                  allMountains={mountains}
+                  liveHeartRateBpm={liveHeartRateBpm}
+                  hrDeviceName={hrDeviceName}
+                  onUpdateHeartRate={onUpdateHeartRate}
+                  onImportGpxSession={onImportGpxSession}
+                  trailRoute={trailRoute}
+                />
+              </div>
+            )}
           </section>
 
-          {/* Saved GPX Track History */}
-          <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A22] p-5 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                Riwayat Rekam Jejak ({savedSessions.length})
-              </h2>
-              <button
-                type="button"
-                onClick={onOpenHistoryTab}
-                className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 hover:underline whitespace-nowrap cursor-pointer"
-              >
-                Buka Logbook
-              </button>
-            </div>
-            {savedSessions.length === 0 ? (
-              <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                Belum ada rekam jejak tersimpan. Mulai pelacakan GPS atau impor GPX Garmin lalu
-                tekan <strong className="text-slate-700 dark:text-slate-200">Simpan Jejak</strong>{' '}
-                untuk menyimpannya ke Riwayat Pendakian.
-              </p>
-            ) : (
-              <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                {savedSessions.map((sess) => (
-                  <div key={sess.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
-                    <div className="min-w-0">
-                      <p className="font-semibold text-slate-900 dark:text-slate-100 truncate">
-                        {sess.mountainName}
-                      </p>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-                        {sess.distanceKm.toFixed(2)} km · +{sess.elevationGainM}m ·{' '}
-                        {formatStopwatch(sess.durationSec)}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleExportGpx(sess)}
-                        aria-label={`Ekspor GPX ${sess.mountainName}`}
-                        className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 font-medium cursor-pointer"
+          {/* Collapsible Secondary Tool: Offline Map Packs Manager (16 Mountains) */}
+          <section className="rounded-2xl border border-slate-200/90 dark:border-white/[0.08] bg-white dark:bg-[#111821] overflow-hidden">
+            <button
+              type="button"
+              aria-expanded={offlinePacksOpen}
+              onClick={() => setOfflinePacksOpen((v) => !v)}
+              className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50/80 dark:hover:bg-white/[0.03] transition-colors cursor-pointer"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <HardDrive className="w-4 h-4 text-emerald-500 shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                    Paket Peta Offline (16 Gunung)
+                  </p>
+                  <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                    {downloadedPackCount}/{mountains.length} gunung tersimpan di perangkat
+                  </p>
+                </div>
+              </div>
+              <ChevronDown
+                className={`w-4 h-4 text-slate-400 shrink-0 transition-transform duration-200 ${
+                  offlinePacksOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {offlinePacksOpen && (
+              <div className="border-t border-slate-100 dark:border-white/[0.07] px-4 py-3 space-y-2.5">
+                <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                  Menyimpan kontur GeoJSON lokal, jalur resmi, pos &amp; basecamp, cuaca terakhir,
+                  serta kontak SAR untuk mode pesawat.
+                </p>
+
+                <div className="max-h-64 overflow-y-auto divide-y divide-slate-100 dark:divide-white/[0.06] pr-1">
+                  {mountains.map((m) => {
+                    const pack = offlinePacks[m.id];
+                    return (
+                      <div
+                        key={m.id}
+                        className="py-2 flex items-center justify-between gap-2 text-xs"
                       >
-                        <FileDown className="w-3.5 h-3.5" />
-                        GPX
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onDeleteSavedSession(sess.id)}
-                        aria-label={`Hapus jejak ${sess.mountainName}`}
-                        className="min-h-[36px] min-w-[36px] rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-red-500 flex items-center justify-center cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                        <button
+                          type="button"
+                          onClick={() => onSelectMountain(m)}
+                          className="text-left min-w-0 flex-1 group py-1 cursor-pointer"
+                        >
+                          <p className="font-semibold text-slate-900 dark:text-slate-100 group-hover:text-emerald-500 truncate">
+                            {m.name}
+                          </p>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                            {m.basecamps.length} basecamp · {m.offlinePackSizeMb} MB
+                            {pack ? ' · Tersimpan' : ''}
+                          </p>
+                        </button>
+
+                        {pack ? (
+                          <button
+                            type="button"
+                            onClick={() => onDeleteOfflinePack(m.id)}
+                            aria-label={`Hapus paket offline ${m.name}`}
+                            className="min-h-[38px] min-w-[38px] rounded-lg border border-slate-200 dark:border-white/[0.1] text-slate-500 hover:text-red-500 hover:border-red-500/40 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => onDownloadOfflinePack(m)}
+                            aria-label={`Unduh paket offline ${m.name}`}
+                            className="min-h-[38px] px-3 rounded-lg border border-slate-200 dark:border-white/[0.1] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.06] inline-flex items-center gap-1 font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            Unduh
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             )}
           </section>
         </div>
       </div>
 
-      {/* Quick Pos Jump Strip */}
-      <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A22] p-4 sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-          <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-            Daftar Pos di {selectedMountain.mainRoute}
-          </h3>
-          <span className="text-xs font-mono text-slate-500 dark:text-slate-400 tabular-nums">
-            {selectedMountain.posts.length} Titik · {campAreas.length} Camp Area
-          </span>
-        </div>
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-          {selectedMountain.posts.map((post, idx) => {
-            const active = selectedPost?.id === post.id;
-            const hasWater = post.facilities.includes('Air');
-            return (
-              <button
-                key={post.id}
-                type="button"
-                onClick={() => onSelectPost(post)}
-                className={`p-3 rounded-xl border text-left min-h-[44px] cursor-pointer ${
-                  active
-                    ? 'border-emerald-500 bg-emerald-500/10'
-                    : post.isCampRecommended
-                    ? 'border-emerald-500/35 bg-emerald-500/[0.04] hover:bg-emerald-500/10'
-                    : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-1.5 text-[11px] sm:text-xs">
-                  <span
-                    className={`font-mono font-semibold inline-flex items-center gap-1 ${
-                      post.isSummit
-                        ? 'text-amber-600 dark:text-amber-400'
-                        : post.isCampRecommended
-                        ? 'text-emerald-600 dark:text-emerald-400'
-                        : idx === 0
-                        ? 'text-blue-600 dark:text-blue-400'
-                        : 'text-slate-600 dark:text-slate-300'
-                    }`}
-                  >
-                    {post.isSummit ? (
-                      '▲ PUNCAK'
-                    ) : post.isCampRecommended ? (
-                      <>
-                        <Tent className="w-3 h-3 shrink-0" /> CAMP
-                      </>
-                    ) : idx === 0 ? (
-                      'BASECAMP'
+      {/* Collapsible Full Pos Directory */}
+      <section className="rounded-2xl border border-slate-200/90 dark:border-white/[0.08] bg-white dark:bg-[#111821] overflow-hidden">
+        <button
+          type="button"
+          aria-expanded={allPostsOpen}
+          onClick={() => setAllPostsOpen((v) => !v)}
+          className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50/80 dark:hover:bg-white/[0.03] transition-colors cursor-pointer"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <ListTree className="w-4 h-4 text-emerald-500 shrink-0" />
+            <div className="min-w-0">
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                Daftar Semua Pos · {selectedMountain.mainRoute}
+              </h3>
+              <p className="text-xs font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                {selectedMountain.posts.length} Titik · {campAreas.length} Camp Area
+              </p>
+            </div>
+          </div>
+          <ChevronDown
+            className={`w-4 h-4 text-slate-400 shrink-0 transition-transform duration-200 ${
+              allPostsOpen ? 'rotate-180' : ''
+            }`}
+          />
+        </button>
+
+        {allPostsOpen && (
+          <div className="border-t border-slate-100 dark:border-white/[0.07] p-4 sm:p-5 grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+            {selectedMountain.posts.map((post, idx) => {
+              const active = selectedPost?.id === post.id;
+              const hasWater = post.facilities.includes('Air');
+              return (
+                <button
+                  key={post.id}
+                  type="button"
+                  onClick={() => onSelectPost(post)}
+                  className={`p-3 rounded-xl border text-left min-h-[44px] transition-all duration-150 active:scale-[0.98] cursor-pointer ${
+                    active
+                      ? 'border-emerald-500 bg-emerald-500/10'
+                      : post.isCampRecommended
+                      ? 'border-emerald-500/35 bg-emerald-500/[0.04] hover:bg-emerald-500/10'
+                      : 'border-slate-200/90 dark:border-white/[0.08] hover:bg-slate-50 dark:hover:bg-white/[0.04]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1.5 text-[11px] sm:text-xs">
+                    <span
+                      className={`font-mono font-semibold inline-flex items-center gap-1 ${
+                        post.isSummit
+                          ? 'text-amber-600 dark:text-amber-400'
+                          : post.isCampRecommended
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : idx === 0
+                          ? 'text-blue-600 dark:text-blue-400'
+                          : 'text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {post.isSummit ? (
+                        '▲ PUNCAK'
+                      ) : post.isCampRecommended ? (
+                        <>
+                          <Tent className="w-3 h-3 shrink-0" /> CAMP
+                        </>
+                      ) : idx === 0 ? (
+                        'BASECAMP'
+                      ) : (
+                        `POS ${idx}`
+                      )}
+                    </span>
+                    <span className="font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                      {post.elevationM}m
+                    </span>
+                  </div>
+                  <p className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 mt-1 truncate">
+                    {post.name}
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 flex items-center gap-1 truncate">
+                    {hasWater ? (
+                      <Droplets className="w-3 h-3 text-sky-500 shrink-0" />
                     ) : (
-                      `POS ${idx}`
+                      <MapPin className="w-3 h-3 shrink-0" />
                     )}
-                  </span>
-                  <span className="font-mono text-slate-500 dark:text-slate-400 tabular-nums">
-                    {post.elevationM}m
-                  </span>
-                </div>
-                <p className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 mt-1 truncate">
-                  {post.name}
-                </p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 flex items-center gap-1 truncate">
-                  {hasWater ? (
-                    <Droplets className="w-3 h-3 text-sky-500 shrink-0" />
-                  ) : (
-                    <MapPin className="w-3 h-3 shrink-0" />
-                  )}
-                  <span className="truncate">
-                    {post.cumulativeKm} km · {post.facilities.slice(0, 2).join(', ') || 'Terbuka'}
-                  </span>
-                </p>
-              </button>
-            );
-          })}
-        </div>
+                    <span className="truncate">
+                      {post.cumulativeKm} km · {post.facilities.slice(0, 2).join(', ') || 'Terbuka'}
+                    </span>
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </section>
     </div>
   );
