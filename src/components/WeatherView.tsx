@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Cloud,
@@ -15,7 +15,10 @@ import {
   Thermometer,
   Wind,
 } from 'lucide-react';
-import { MountainInfo, MountainWeatherData } from '../types/hiking';
+import { MountainInfo, MountainWeatherData, WeatherMapGridData } from '../types/hiking';
+import { fetchMountainWeatherMapGrid } from '../services/weatherService';
+import { buildOfflineWeatherMapGrid } from '../utils/weatherMapMath';
+import { MountainWeatherMap } from './MountainWeatherMap';
 
 interface WeatherViewProps {
   mountain: MountainInfo;
@@ -56,6 +59,40 @@ export const WeatherView: React.FC<WeatherViewProps> = ({
   isOfflineMode,
 }) => {
   const basecampElev = mountain.posts[0]?.elevationM ?? 1500;
+  const [liveGrid, setLiveGrid] = useState<WeatherMapGridData | null>(null);
+  const [gridLoading, setGridLoading] = useState(false);
+
+  const fallbackGrid = useMemo(() => {
+    if (!weather) return null;
+    return buildOfflineWeatherMapGrid(mountain, weather);
+  }, [mountain, weather]);
+
+  useEffect(() => {
+    if (!weather) {
+      setLiveGrid(null);
+      return;
+    }
+    let cancelled = false;
+    setGridLoading(true);
+    void fetchMountainWeatherMapGrid(mountain, weather, isOfflineMode)
+      .then((grid) => {
+        if (!cancelled) {
+          setLiveGrid(grid);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setGridLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [mountain, weather, isOfflineMode]);
+
+  const activeWeatherGrid =
+    liveGrid && liveGrid.mountainId === mountain.id ? liveGrid : fallbackGrid;
 
   return (
     <div className="space-y-4 sm:space-y-6">
@@ -198,8 +235,9 @@ export const WeatherView: React.FC<WeatherViewProps> = ({
                   <p className="text-xl font-bold text-slate-900 dark:text-slate-100 mt-0.5">
                     {weather.windDirection}
                   </p>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                    Punggungan atas
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums mt-0.5 truncate">
+                    {weather.windDirectionDeg !== undefined ? `${weather.windDirectionDeg}°` : 'Punggungan'}
+                    {weather.cloudDriftDirection ? ` · Awan → ${weather.cloudDriftDirection}` : ''}
                   </p>
                 </div>
               </div>
@@ -255,6 +293,17 @@ export const WeatherView: React.FC<WeatherViewProps> = ({
               </div>
             </section>
           </div>
+
+          {/* Interactive Mountain Weather Map: Wind Streamlines, Cloud Position, Cloud Drift & Altitude Layers */}
+          {activeWeatherGrid && (
+            <MountainWeatherMap
+              mountain={mountain}
+              weather={weather}
+              grid={activeWeatherGrid}
+              gridLoading={gridLoading}
+              isOfflineMode={isOfflineMode}
+            />
+          )}
 
           {/* 12-Hour Forecast Strip (Horizontal Swipe on Mobile, Grid on Tablet/Desktop) */}
           <section className="rounded-2xl border border-slate-200/90 dark:border-white/[0.08] bg-white dark:bg-[#111821] p-4 sm:p-6">

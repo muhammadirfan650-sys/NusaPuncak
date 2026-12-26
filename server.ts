@@ -29,6 +29,15 @@ function degreesToIndonesianCardinal(deg: number): string {
   return dirs[Math.round((((deg % 360) + 360) % 360) / 45) % 8];
 }
 
+function estimateCloudBaseM(baseElev: number, baseTempC: number, humidityPercent: number): number {
+  const rh = Math.max(5, Math.min(100, humidityPercent));
+  const a = 17.27;
+  const b = 237.7;
+  const gamma = (a * baseTempC) / (b + baseTempC) + Math.log(rh / 100);
+  const dewC = (b * gamma) / (a - gamma);
+  return Math.round(baseElev + 125 * Math.max(0, baseTempC - dewC));
+}
+
 function estimateSummitTemp(baseTemp: number, baseElev: number, summitElev: number): number {
   const delta = Math.max(0, summitElev - baseElev);
   return Number((baseTemp - (delta / 100) * 0.65).toFixed(1));
@@ -112,13 +121,21 @@ function buildFallbackWeather(mountainId: string, baseElev: number, summitElev: 
       tempC: t,
       feelsLikeC: computeRisk(t, w, p).feelsLikeC,
       windKmh: w,
+      windDirectionDeg: 135,
       precipChance: p,
+      precipMm: p >= 40 ? 0.6 : 0,
       humidity: hr >= 13 && hr <= 20 ? 78 : 64,
+      cloudCoverPercent: p >= 40 ? 68 : 35,
+      cloudCoverLowPercent: p >= 40 ? 52 : 28,
+      cloudCoverMidPercent: p >= 40 ? 48 : 22,
+      cloudCoverHighPercent: 25,
       conditionCode: cond.code,
       conditionText: cond.text,
     };
   });
 
+  const windDirDeg = 135;
+  const cloudDriftDeg = (windDirDeg + 180) % 360;
   return {
     weather: {
       mountainId,
@@ -130,7 +147,17 @@ function buildFallbackWeather(mountainId: string, baseElev: number, summitElev: 
       summitFeelsLikeC: feelsLikeC,
       windSpeedKmh,
       windGustKmh,
-      windDirection: 'Tenggara',
+      windDirection: degreesToIndonesianCardinal(windDirDeg),
+      windDirectionDeg: windDirDeg,
+      cloudDriftDirection: degreesToIndonesianCardinal(cloudDriftDeg),
+      cloudDriftDirectionDeg: cloudDriftDeg,
+      cloudSpeedKmh: Math.round(windSpeedKmh * 1.25),
+      cloudLayers: {
+        lowPercent: 32,
+        midPercent: 28,
+        highPercent: 20,
+        cloudBaseEstM: estimateCloudBaseM(baseElev, baseTemp, 72),
+      },
       humidityPercent: 72,
       precipChancePercent: precipChance,
       visibilityKm: 10,
@@ -388,7 +415,7 @@ async function startServer() {
       );
       omUrl.searchParams.set(
         'hourly',
-        'temperature_2m,relative_humidity_2m,precipitation_probability,weather_code,wind_speed_10m'
+        'temperature_2m,relative_humidity_2m,precipitation_probability,precipitation,weather_code,wind_speed_10m,wind_direction_10m,wind_speed_80m,wind_direction_80m,cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high'
       );
       omUrl.searchParams.set('forecast_hours', '12');
       omUrl.searchParams.set('timezone', 'Asia/Jakarta');
@@ -403,6 +430,21 @@ async function startServer() {
         const summitTempC = estimateSummitTemp(basecampTempC, baseElev, summitElev);
         const windSpeedKmh = Math.round(cur.wind_speed_10m ?? 14);
         const windGustKmh = Math.round(cur.wind_gusts_10m ?? windSpeedKmh + 8);
+        const windDirectionDeg = Math.round(((Number(cur.wind_direction_10m ?? 135) % 360) + 360) % 360);
+        const upperWindFromDeg = Math.round(
+          ((Number(om.hourly?.wind_direction_80m?.[0] ?? windDirectionDeg) % 360) + 360) % 360
+        );
+        const cloudDriftDirectionDeg = (upperWindFromDeg + 180) % 360;
+        const cloudSpeedKmh = Math.round(
+          Number(om.hourly?.wind_speed_80m?.[0] ?? Math.round(windSpeedKmh * 1.25))
+        );
+        const humidityPercent = Math.round(cur.relative_humidity_2m ?? 75);
+        const cloudCoverPercent = Math.round(cur.cloud_cover ?? 45);
+        const lowPercent = Math.round(om.hourly?.cloud_cover_low?.[0] ?? cloudCoverPercent * 0.6);
+        const midPercent = Math.round(om.hourly?.cloud_cover_mid?.[0] ?? cloudCoverPercent * 0.55);
+        const highPercent = Math.round(om.hourly?.cloud_cover_high?.[0] ?? cloudCoverPercent * 0.35);
+        const cloudBaseEstM = estimateCloudBaseM(baseElev, basecampTempC, humidityPercent);
+
         const precipChance = Math.round(om.hourly?.precipitation_probability?.[0] ?? 20);
         const mapped = mapWmoCondition(Number(cur.weather_code ?? 2));
         const { feelsLikeC, risk } = computeRisk(summitTempC, windSpeedKmh, precipChance);
@@ -420,15 +462,25 @@ async function startServer() {
           const hBase = rawH - ((baseElev - modelElev) / 100) * 0.65;
           const hSummit = estimateSummitTemp(hBase, baseElev, summitElev);
           const hWind = Math.round(om.hourly?.wind_speed_10m?.[idx] ?? windSpeedKmh);
+          const hWindDir = Math.round(
+            ((Number(om.hourly?.wind_direction_10m?.[idx] ?? windDirectionDeg) % 360) + 360) % 360
+          );
           const hPrecip = Math.round(om.hourly?.precipitation_probability?.[idx] ?? precipChance);
+          const hPrecipMm = Number(Number(om.hourly?.precipitation?.[idx] ?? 0).toFixed(1));
           const hCond = mapWmoCondition(Number(om.hourly?.weather_code?.[idx] ?? 2));
           return {
             timeLabel: hh,
             tempC: hSummit,
             feelsLikeC: computeRisk(hSummit, hWind, hPrecip).feelsLikeC,
             windKmh: hWind,
+            windDirectionDeg: hWindDir,
             precipChance: hPrecip,
+            precipMm: hPrecipMm,
             humidity: Math.round(om.hourly?.relative_humidity_2m?.[idx] ?? 72),
+            cloudCoverPercent: Math.round(om.hourly?.cloud_cover?.[idx] ?? cloudCoverPercent),
+            cloudCoverLowPercent: Math.round(om.hourly?.cloud_cover_low?.[idx] ?? lowPercent),
+            cloudCoverMidPercent: Math.round(om.hourly?.cloud_cover_mid?.[idx] ?? midPercent),
+            cloudCoverHighPercent: Math.round(om.hourly?.cloud_cover_high?.[idx] ?? highPercent),
             conditionCode: hCond.code,
             conditionText: hCond.text,
           };
@@ -445,13 +497,23 @@ async function startServer() {
             summitFeelsLikeC: feelsLikeC,
             windSpeedKmh,
             windGustKmh,
-            windDirection: degreesToIndonesianCardinal(Number(cur.wind_direction_10m ?? 135)),
-            humidityPercent: Math.round(cur.relative_humidity_2m ?? 75),
+            windDirection: degreesToIndonesianCardinal(windDirectionDeg),
+            windDirectionDeg,
+            cloudDriftDirection: degreesToIndonesianCardinal(cloudDriftDirectionDeg),
+            cloudDriftDirectionDeg,
+            cloudSpeedKmh,
+            cloudLayers: {
+              lowPercent,
+              midPercent,
+              highPercent,
+              cloudBaseEstM,
+            },
+            humidityPercent,
             precipChancePercent: precipChance,
             visibilityKm: mapped.code === 'fog' ? 1.5 : mapped.code === 'rain' ? 4.5 : 12,
             pressureHpa: Math.round(cur.surface_pressure ?? 820),
             uvIndex: mapped.code === 'clear' ? 8 : 4,
-            cloudCoverPercent: Math.round(cur.cloud_cover ?? 45),
+            cloudCoverPercent,
             conditionCode: mapped.code,
             conditionText: mapped.text,
             hypothermiaRisk: risk,
@@ -467,6 +529,204 @@ async function startServer() {
     }
 
     res.json(buildFallbackWeather(mountainId, baseElev, summitElev));
+  });
+
+  // Real 3x3 Spatial Atmospheric Grid around Mountain Peak via Open-Meteo Multi-Point Query
+  const weatherGridCache = new Map<string, { payload: unknown; expiresAt: number }>();
+  const GRID_SECTORS = [
+    'Barat Laut',
+    'Utara',
+    'Timur Laut',
+    'Barat',
+    'Puncak',
+    'Timur',
+    'Barat Daya',
+    'Selatan',
+    'Tenggara',
+  ];
+
+  app.get('/api/weather-map', async (req, res) => {
+    const lat = Number(req.query.lat);
+    const lng = Number(req.query.lng);
+    const mountainId =
+      String(req.query.mountainId || 'unknown')
+        .replace(/[^a-zA-Z0-9_-]/g, '')
+        .slice(0, 64) || 'unknown';
+
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+      res.status(400).json({ error: 'Koordinat peta cuaca tidak valid.' });
+      return;
+    }
+
+    const spanDeg = 0.16; // ~17.8 km radius around mountain summit (~35x35 km field)
+    const cacheKey = `${mountainId}:${lat.toFixed(3)},${lng.toFixed(3)}`;
+    const cached = weatherGridCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      res.json(cached.payload);
+      return;
+    }
+
+    const gridPoints: Array<{ row: number; col: number; sectorLabel: string; lat: number; lng: number }> = [];
+    for (let row = 0; row < 3; row++) {
+      for (let col = 0; col < 3; col++) {
+        const idx = row * 3 + col;
+        gridPoints.push({
+          row,
+          col,
+          sectorLabel: GRID_SECTORS[idx],
+          lat: Number((lat + (1 - row) * spanDeg).toFixed(4)),
+          lng: Number((lng + (col - 1) * spanDeg).toFixed(4)),
+        });
+      }
+    }
+
+    try {
+      const omUrl = new URL('https://api.open-meteo.com/v1/forecast');
+      omUrl.searchParams.set('latitude', gridPoints.map((p) => p.lat).join(','));
+      omUrl.searchParams.set('longitude', gridPoints.map((p) => p.lng).join(','));
+      omUrl.searchParams.set(
+        'hourly',
+        'temperature_2m,cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,wind_speed_10m,wind_direction_10m,wind_speed_80m,wind_direction_80m,precipitation_probability,precipitation,weather_code,cape'
+      );
+      omUrl.searchParams.set('forecast_hours', '12');
+      omUrl.searchParams.set('timezone', 'Asia/Jakarta');
+
+      const omRes = await fetch(omUrl.toString(), { signal: AbortSignal.timeout(5500) });
+      if (omRes.ok) {
+        const raw: any = await omRes.json();
+        const items: any[] = Array.isArray(raw) ? raw : [raw];
+        if (items.length === 9) {
+          const firstTimes: string[] = items[4]?.hourly?.time || items[0]?.hourly?.time || [];
+          const timeLabels = firstTimes.slice(0, 12).map((iso, idx) =>
+            iso.slice(11, 16) || `${String(idx).padStart(2, '0')}:00`
+          );
+
+          const nodes = gridPoints.map((pt, idx) => {
+            const loc = items[idx]?.hourly || {};
+            const hourly = timeLabels.map((timeLabel, hIdx) => {
+              const windFromDeg = Math.round(
+                ((Number(loc.wind_direction_10m?.[hIdx] ?? 135) % 360) + 360) % 360
+              );
+              const upperFromDeg = Math.round(
+                ((Number(loc.wind_direction_80m?.[hIdx] ?? windFromDeg) % 360) + 360) % 360
+              );
+              const windSpeedKmh = Math.round(Number(loc.wind_speed_10m?.[hIdx] ?? 12));
+              const cloudSpeedKmh = Math.round(
+                Number(loc.wind_speed_80m?.[hIdx] ?? Math.round(windSpeedKmh * 1.25))
+              );
+              return {
+                timeLabel,
+                cloudCover: Math.round(Number(loc.cloud_cover?.[hIdx] ?? 40)),
+                cloudLow: Math.round(Number(loc.cloud_cover_low?.[hIdx] ?? 30)),
+                cloudMid: Math.round(Number(loc.cloud_cover_mid?.[hIdx] ?? 25)),
+                cloudHigh: Math.round(Number(loc.cloud_cover_high?.[hIdx] ?? 20)),
+                windSpeedKmh,
+                windDirectionDeg: windFromDeg,
+                cloudDriftDeg: (upperFromDeg + 180) % 360,
+                cloudSpeedKmh,
+                precipChance: Math.round(Number(loc.precipitation_probability?.[hIdx] ?? 15)),
+                precipMm: Number(Number(loc.precipitation?.[hIdx] ?? 0).toFixed(1)),
+                tempC: Number(Number(loc.temperature_2m?.[hIdx] ?? 16).toFixed(1)),
+                weatherCode: Math.round(Number(loc.weather_code?.[hIdx] ?? 2)),
+                cape: Math.round(Number(loc.cape?.[hIdx] ?? 0)),
+              };
+            });
+
+            return {
+              row: pt.row,
+              col: pt.col,
+              sectorLabel: pt.sectorLabel,
+              lat: pt.lat,
+              lng: pt.lng,
+              hourly,
+            };
+          });
+
+          const payload = {
+            grid: {
+              mountainId,
+              source: 'open-meteo-grid',
+              sourceLabel: 'Grid Atmosfer Open-Meteo (9 Sektor · 35 km)',
+              fetchedAt: new Date().toISOString(),
+              centerLat: lat,
+              centerLng: lng,
+              spanDeg,
+              timeLabels,
+              nodes,
+            },
+          };
+
+          weatherGridCache.set(cacheKey, {
+            payload,
+            expiresAt: Date.now() + 10 * 60 * 1000,
+          });
+          res.json(payload);
+          return;
+        }
+      }
+    } catch {
+      // Gracefully fall back on client to cached / offline orographic grid
+    }
+
+    res.json({ grid: null });
+  });
+
+  // Live Doppler Weather Radar Manifest via RainViewer (free global/Indonesia composite tiles, 5-min cache)
+  let radarManifestCache: { payload: unknown; expiresAt: number } | null = null;
+  app.get('/api/weather-radar', async (_req, res) => {
+    if (radarManifestCache && radarManifestCache.expiresAt > Date.now()) {
+      res.json(radarManifestCache.payload);
+      return;
+    }
+    try {
+      const rvRes = await fetch('https://api.rainviewer.com/public/weather-maps.json', {
+        signal: AbortSignal.timeout(5000),
+      });
+      if (rvRes.ok) {
+        const rv: any = await rvRes.json();
+        const host =
+          typeof rv?.host === 'string' && rv.host.startsWith('https://')
+            ? rv.host
+            : 'https://tilecache.rainviewer.com';
+        const past = Array.isArray(rv?.radar?.past)
+          ? rv.radar.past
+              .filter((f: any) => f && typeof f.path === 'string' && Number.isFinite(Number(f.time)))
+              .map((f: any) => ({
+                time: Number(f.time),
+                path: String(f.path),
+                kind: 'past' as const,
+              }))
+          : [];
+        const nowcast = Array.isArray(rv?.radar?.nowcast)
+          ? rv.radar.nowcast
+              .filter((f: any) => f && typeof f.path === 'string' && Number.isFinite(Number(f.time)))
+              .map((f: any) => ({
+                time: Number(f.time),
+                path: String(f.path),
+                kind: 'nowcast' as const,
+              }))
+          : [];
+        const frames = [...past, ...nowcast];
+        if (frames.length > 0) {
+          const payload = {
+            radar: {
+              host,
+              generated: Number(rv?.generated ?? Math.floor(Date.now() / 1000)),
+              frames,
+            },
+          };
+          radarManifestCache = {
+            payload,
+            expiresAt: Date.now() + 5 * 60 * 1000,
+          };
+          res.json(payload);
+          return;
+        }
+      }
+    } catch {
+      // Fall back cleanly if RainViewer is unreachable
+    }
+    res.json({ radar: null });
   });
 
   // Real OpenStreetMap hiking footpath geometry proxy with strict snap & detour validation

@@ -105,10 +105,23 @@ export interface WeatherHourForecast {
   tempC: number;
   feelsLikeC: number;
   windKmh: number;
+  windDirectionDeg?: number;
   precipChance: number;
+  precipMm?: number;
   humidity: number;
+  cloudCoverPercent?: number;
+  cloudCoverLowPercent?: number;
+  cloudCoverMidPercent?: number;
+  cloudCoverHighPercent?: number;
   conditionCode: 'clear' | 'partly-cloudy' | 'cloudy' | 'fog' | 'rain' | 'storm';
   conditionText: string;
+}
+
+export interface WeatherCloudLayers {
+  lowPercent: number;
+  midPercent: number;
+  highPercent: number;
+  cloudBaseEstM: number;
 }
 
 export interface MountainWeatherData {
@@ -122,6 +135,11 @@ export interface MountainWeatherData {
   windSpeedKmh: number;
   windGustKmh: number;
   windDirection: string;
+  windDirectionDeg?: number;
+  cloudDriftDirection?: string;
+  cloudDriftDirectionDeg?: number;
+  cloudSpeedKmh?: number;
+  cloudLayers?: WeatherCloudLayers;
   humidityPercent: number;
   precipChancePercent: number;
   visibilityKm: number;
@@ -134,6 +152,56 @@ export interface MountainWeatherData {
   summitWindowNote: string;
   severeAlert: string | null;
   hourly: WeatherHourForecast[];
+}
+
+export interface WeatherMapHourFrame {
+  timeLabel: string;
+  cloudCover: number;
+  cloudLow: number;
+  cloudMid: number;
+  cloudHigh: number;
+  windSpeedKmh: number;
+  windDirectionDeg: number;
+  cloudDriftDeg: number;
+  cloudSpeedKmh: number;
+  precipChance: number;
+  precipMm: number;
+  tempC: number;
+  weatherCode?: number;
+  cape?: number;
+}
+
+export interface WeatherRadarFrame {
+  time: number; // Unix seconds
+  path: string;
+  kind: 'past' | 'nowcast';
+}
+
+export interface WeatherRadarManifest {
+  host: string;
+  generated: number;
+  frames: WeatherRadarFrame[];
+}
+
+export interface WeatherMapGridNode {
+  row: number; // 0 = Utara, 1 = Tengah, 2 = Selatan
+  col: number; // 0 = Barat, 1 = Tengah, 2 = Timur
+  sectorLabel: string;
+  lat: number;
+  lng: number;
+  hourly: WeatherMapHourFrame[];
+}
+
+export interface WeatherMapGridData {
+  mountainId: string;
+  source: 'open-meteo-grid' | 'offline-model';
+  sourceLabel: string;
+  fetchedAt: string;
+  centerLat: number;
+  centerLng: number;
+  spanDeg: number;
+  timeLabels: string[];
+  nodes: WeatherMapGridNode[]; // 9 nodes (3x3) in row-major order
 }
 
 export type TrailGeometrySource = 'osm-foot' | 'custom-gpx' | 'direct-guide';
