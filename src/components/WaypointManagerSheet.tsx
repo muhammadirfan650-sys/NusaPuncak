@@ -88,6 +88,20 @@ export const QuickPinModal: React.FC<QuickPinModalProps> = ({
     }
   }, [isOpen, elevationM]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const handleSelectCategory = (cat: PersonalWaypointCategory) => {
@@ -118,39 +132,52 @@ export const QuickPinModal: React.FC<QuickPinModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-50 h-[100dvh] bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-hidden overscroll-none"
       role="dialog"
       aria-modal="true"
       aria-labelledby="quick-pin-modal-title"
       data-testid="quick-pin-modal"
+      onClick={onClose}
     >
-      <div className="w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#121A24] border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
-        <div className="w-10 h-1.5 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto mt-2.5 sm:hidden" />
+      <div
+        className="w-full sm:max-w-md max-h-[90dvh] rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#121A24] border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden flex flex-col"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div
+          data-testid="quick-pin-header"
+          className="shrink-0 z-10 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A24]"
+        >
+          <div className="w-10 h-1.5 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto mt-2.5 sm:hidden" />
 
-        <div className="flex items-center justify-between gap-2 px-4 sm:px-5 pt-3.5 pb-3 border-b border-slate-200 dark:border-slate-800">
-          <div className="min-w-0">
-            <h2
-              id="quick-pin-modal-title"
-              className="font-display text-base font-bold text-slate-900 dark:text-white truncate"
+          <div className="flex items-center justify-between gap-2 px-4 sm:px-5 pt-3 pb-3">
+            <div className="min-w-0">
+              <h2
+                id="quick-pin-modal-title"
+                className="font-display text-base font-bold text-slate-900 dark:text-white truncate"
+              >
+                Tandai Titik Pribadi (Offline)
+              </h2>
+              <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums truncate">
+                {mountainName} · {coordinates.lat.toFixed(5)}, {coordinates.lng.toFixed(5)} ·{' '}
+                {Math.round(elevationM)} mdpl ({isLiveGps ? 'GPS Live' : 'Posisi Jalur'})
+              </p>
+            </div>
+            <button
+              type="button"
+              data-testid="close-quick-pin-btn"
+              onClick={onClose}
+              aria-label="Tutup form tandai titik"
+              className="min-h-[44px] min-w-[44px] rounded-xl bg-slate-100/80 dark:bg-white/[0.06] hover:bg-slate-200/80 dark:hover:bg-white/[0.12] text-slate-600 dark:text-slate-200 flex items-center justify-center shrink-0 transition-colors active:scale-95 touch-manipulation cursor-pointer"
             >
-              Tandai Titik Pribadi (Offline)
-            </h2>
-            <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums truncate">
-              {mountainName} · {coordinates.lat.toFixed(5)}, {coordinates.lng.toFixed(5)} ·{' '}
-              {Math.round(elevationM)} mdpl ({isLiveGps ? 'GPS Live' : 'Posisi Jalur'})
-            </p>
+              <X className="w-5 h-5" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Tutup form tandai titik"
-            className="min-h-[40px] min-w-[40px] rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-300 flex items-center justify-center shrink-0 cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-4 sm:p-5 space-y-4">
+        <form
+          onSubmit={handleSubmit}
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] space-y-4"
+        >
           {/* Category Selector */}
           <div className="space-y-1.5">
             <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 block">

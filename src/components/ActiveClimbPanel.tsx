@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import {
   AlertTriangle,
   ArrowDownRight,
+  ArrowLeft,
   ArrowUpRight,
   BatteryCharging,
   Bell,
@@ -438,6 +439,20 @@ export const ActiveClimbCockpitModal: React.FC<ActiveClimbCockpitModalProps> = (
   onDeleteWaypoint,
   onOpenAddWaypoint,
 }) => {
+  useEffect(() => {
+    if (!isOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const hasCoords = Boolean(hikerCoords);
@@ -446,50 +461,74 @@ export const ActiveClimbCockpitModal: React.FC<ActiveClimbCockpitModalProps> = (
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#070B10]/98 backdrop-blur-md overflow-y-auto"
+      className="fixed inset-0 z-50 h-[100dvh] bg-[#070B10] flex flex-col overflow-hidden overscroll-none"
       role="dialog"
       aria-modal="true"
       aria-labelledby="focus-climb-title"
       data-testid="active-climb-cockpit"
     >
-      <div className="mb-modal-in max-w-3xl mx-auto px-4 sm:px-6 py-4 sm:py-6 pb-10 space-y-4 sm:space-y-5 text-slate-100">
-        {/* Top Bar */}
-        <div className="flex items-start justify-between gap-3 pb-3 border-b border-white/[0.08]">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 text-xs font-mono">
-              {(isTracking || (hasCoords && trailPosition.isOffTrack)) && (
-                <span
-                  className={`w-2 h-2 rounded-full ${
-                    hasCoords && trailPosition.isOffTrack
-                      ? `bg-red-500 ${batterySaverMode ? '' : 'animate-ping'}`
-                      : `bg-emerald-400 ${batterySaverMode ? '' : 'animate-pulse'}`
-                  }`}
-                />
-              )}
-              <span className="font-semibold text-emerald-400">
-                Mode Fokus · {isDescent ? 'Mode Turun ke Basecamp' : 'Mode Naik ke Puncak'}
-              </span>
-            </div>
-            <h2
-              id="focus-climb-title"
-              className="font-display text-2xl sm:text-3xl font-bold text-white mt-1 truncate"
+      {/* Pinned Top Bar — Never scrolls out of view on mobile */}
+      <div
+        data-testid="focus-cockpit-header"
+        className="shrink-0 z-20 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 px-4 sm:px-6 bg-[#070B10]/95 backdrop-blur-xl border-b border-white/[0.1] transform-gpu"
+      >
+        <div className="max-w-3xl mx-auto flex items-center justify-between gap-2.5 sm:gap-3">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+            <button
+              type="button"
+              data-testid="back-focus-mode-btn"
+              onClick={onClose}
+              aria-label="Kembali dari Mode Fokus Mendaki"
+              className="min-h-[44px] min-w-[44px] rounded-xl bg-white/[0.07] hover:bg-white/[0.14] border border-white/[0.12] text-slate-100 flex items-center justify-center shrink-0 transition-colors active:scale-95 touch-manipulation cursor-pointer"
             >
-              {mountain.name}
-            </h2>
-            <p className="text-xs sm:text-sm text-slate-400 truncate">
-              {mountain.mainRoute} · Puncak {mountain.elevationM.toLocaleString('id-ID')} mdpl
-            </p>
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-[11px] sm:text-xs font-mono">
+                {(isTracking || (hasCoords && trailPosition.isOffTrack)) && (
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      hasCoords && trailPosition.isOffTrack
+                        ? `bg-red-500 ${batterySaverMode ? '' : 'animate-ping'}`
+                        : `bg-emerald-400 ${batterySaverMode ? '' : 'animate-pulse'}`
+                    }`}
+                  />
+                )}
+                <span className="font-semibold text-emerald-400 truncate">
+                  Mode Fokus · {isDescent ? 'Turun ke Basecamp' : 'Naik ke Puncak'}
+                </span>
+              </div>
+              <h2
+                id="focus-climb-title"
+                className="font-display text-lg sm:text-2xl font-bold text-white leading-tight truncate"
+              >
+                {mountain.name}
+              </h2>
+              <p className="text-[11px] sm:text-xs text-slate-400 truncate">
+                {mountain.mainRoute} · Puncak {mountain.elevationM.toLocaleString('id-ID')} mdpl
+              </p>
+            </div>
           </div>
 
           <button
             type="button"
+            data-testid="close-focus-mode-btn"
             onClick={onClose}
             aria-label="Tutup Mode Fokus Mendaki"
-            className="min-h-[44px] min-w-[44px] rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center justify-center shrink-0 cursor-pointer"
+            className="min-h-[44px] min-w-[44px] rounded-xl bg-slate-800/95 hover:bg-slate-700 border border-white/[0.14] text-white flex items-center justify-center shrink-0 transition-colors active:scale-95 touch-manipulation cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
+      </div>
+
+      {/* Independent Scrollable Cockpit Body */}
+      <div
+        data-testid="focus-cockpit-scroll"
+        className="flex-1 min-h-0 overflow-y-auto overscroll-contain"
+      >
+        <div className="mb-modal-in max-w-3xl mx-auto px-4 sm:px-6 py-4 sm:py-6 pb-[calc(2.5rem+env(safe-area-inset-bottom))] space-y-4 sm:space-y-5 text-slate-100">
 
         {/* Mode Naik / Turun + Mode Hemat Baterai Quick Controls */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -1166,6 +1205,7 @@ export const ActiveClimbCockpitModal: React.FC<ActiveClimbCockpitModalProps> = (
               SOS
             </button>
           </div>
+        </div>
         </div>
       </div>
     </div>

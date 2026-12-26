@@ -1133,7 +1133,10 @@ export default function App() {
   return (
     <div className="min-h-screen pt-[calc(52px+env(safe-area-inset-top))] md:pt-16 bg-[#F6F8FA] text-slate-900 dark:bg-[#0B0F14] dark:text-slate-100 flex flex-col">
       {/* Strict 3-Zone Top Bar Contract — Fixed so MountBlanc, Quick Mode Icons & SOS Darurat stay permanently pinned */}
-      <header className="fixed top-0 left-0 right-0 z-40 h-[calc(52px+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] md:h-16 md:pt-0 bg-white/88 dark:bg-[#0B0F14]/88 backdrop-blur-xl border-b border-slate-200/80 dark:border-white/[0.08]">
+      <header
+        data-testid="app-header"
+        className="fixed top-0 left-0 right-0 z-40 h-[calc(52px+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] md:h-16 md:pt-0 bg-white/92 dark:bg-[#0B0F14]/92 backdrop-blur-xl border-b border-slate-200/80 dark:border-white/[0.08] transform-gpu"
+      >
         <div className="max-w-7xl mx-auto h-full px-3.5 sm:px-6 flex items-center justify-between gap-2 sm:gap-4 md:gap-8">
           {/* Zone 1: Single-line Brand Wordmark */}
           <button
@@ -1495,7 +1498,7 @@ export default function App() {
       {/* Modern Mobile Bottom Navigation Bar */}
       <nav
         aria-label="Navigasi seluler"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-[60px] pb-[env(safe-area-inset-bottom)] bg-white/92 dark:bg-[#0B0F14]/92 backdrop-blur-xl border-t border-slate-200/80 dark:border-white/[0.08] grid grid-cols-5"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 min-h-[60px] h-[calc(60px+env(safe-area-inset-bottom))] pb-[env(safe-area-inset-bottom)] bg-white/92 dark:bg-[#0B0F14]/92 backdrop-blur-xl border-t border-slate-200/80 dark:border-white/[0.08] grid grid-cols-5 transform-gpu"
       >
         {navItems.map((item) => {
           const active = activeTab === item.id;

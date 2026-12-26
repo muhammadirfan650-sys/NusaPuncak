@@ -78,6 +78,20 @@ export const SosModal: React.FC<SosModalProps> = ({
 
   const audioCtxRef = useRef<AudioContext | null>(null);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isOpen, onClose]);
+
   const nearestInfo = useMemo(
     () => evaluateTrailPosition(currentCoords, mountain.posts),
     [currentCoords, mountain.posts]
@@ -220,15 +234,21 @@ export const SosModal: React.FC<SosModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-6 overflow-y-auto"
+      className="fixed inset-0 z-50 h-[100dvh] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-6 overflow-hidden overscroll-none"
       role="dialog"
       aria-modal="true"
       aria-labelledby="sos-dialog-title"
+      data-testid="sos-modal"
+      onClick={onClose}
     >
-      <div className="w-full max-w-2xl rounded-t-3xl sm:rounded-2xl border-t sm:border border-red-500/40 bg-white dark:bg-[#11161D] shadow-2xl overflow-hidden sm:my-auto max-h-[92dvh] flex flex-col">
-        {/* Header */}
+      <div
+        className="w-full max-w-2xl rounded-t-3xl sm:rounded-2xl border-t sm:border border-red-500/40 bg-white dark:bg-[#11161D] shadow-2xl overflow-hidden max-h-[92dvh] flex flex-col"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Pinned Header — Never scrolls away */}
         <div
-          className={`px-4 sm:px-6 pt-3 sm:py-4 pb-3.5 flex flex-col gap-2 border-b transition-colors ${
+          data-testid="sos-modal-header"
+          className={`shrink-0 z-10 px-4 sm:px-6 pt-3 sm:py-4 pb-3.5 flex flex-col gap-2 border-b transition-colors ${
             sosActive && morseLit
               ? 'bg-red-600 text-white border-red-500'
               : 'bg-red-950/95 text-white border-red-800/60'
@@ -252,17 +272,21 @@ export const SosModal: React.FC<SosModalProps> = ({
 
             <button
               type="button"
+              data-testid="close-sos-modal-btn"
               onClick={onClose}
               aria-label="Tutup panel SOS darurat"
-              className="min-h-[44px] min-w-[44px] sm:min-h-[40px] sm:min-w-[40px] rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition-colors shrink-0"
+              className="min-h-[44px] min-w-[44px] rounded-xl bg-white/15 hover:bg-white/25 border border-white/15 flex items-center justify-center text-white transition-colors active:scale-95 touch-manipulation shrink-0 cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
           </div>
         </div>
 
-        {/* Scrollable Content */}
-        <div className="p-4 sm:p-6 pb-8 sm:pb-6 overflow-y-auto space-y-5 sm:space-y-6">
+        {/* Independent Scrollable Content */}
+        <div
+          data-testid="sos-modal-scroll"
+          className="flex-1 min-h-0 p-4 sm:p-6 pb-[calc(2rem+env(safe-area-inset-bottom))] sm:pb-6 overflow-y-auto overscroll-contain space-y-5 sm:space-y-6"
+        >
           {/* Active Beacon Status */}
           {sosActive ? (
             <div className="rounded-2xl border border-red-500/60 bg-red-500/10 p-5 space-y-4">

@@ -23,23 +23,24 @@ export const PWAInstallButton: React.FC = () => {
 
       {showIOSGuide && (
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-xs p-4"
+          className="fixed inset-0 z-50 h-[100dvh] flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-xs p-4 overflow-hidden overscroll-none"
           onClick={() => setShowIOSGuide(false)}
         >
           <div
             className="w-full max-w-sm rounded-2xl bg-white dark:bg-[#111822] border border-slate-200 dark:border-slate-700 p-5 shadow-2xl space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
                 Pasang MountBlanc di iOS
               </h3>
               <button
                 type="button"
                 onClick={() => setShowIOSGuide(false)}
-                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                aria-label="Tutup panduan pasang iOS"
+                className="min-h-[44px] min-w-[44px] rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center shrink-0 cursor-pointer"
               >
-                <X className="w-4 h-4" />
+                <X className="w-5 h-5" />
               </button>
             </div>
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
